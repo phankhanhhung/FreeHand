@@ -83,6 +83,8 @@ def isolated_home(tmp_path, monkeypatch):
     """Never read or write the real ~/.freehand (a real sign-in must not reach the fake servers)."""
     home = tmp_path / "freehand-home"
     monkeypatch.setenv("FREEHAND_HOME", str(home))
+    # tests count and name skills; the bundled ones have their own test
+    monkeypatch.setattr("freehand.session.BUNDLED_SKILLS", tmp_path / "no-bundled-skills")
     monkeypatch.delenv("FREEHAND_AUTH_BASE", raising=False)
     for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON"):
         monkeypatch.delenv(key, raising=False)

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Runs the `kf` command line of kfoundation from any working directory: $KF_PROJECT if set, else the kfoundation
+# checkout this harness sits in (the skill lives at <kfoundation>/harness/src/freehand/skills/kf), else `kf` on PATH.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+for root in "${KF_PROJECT:-}" "$here/../../../../../.."; do
+    if [ -n "$root" ] && [ -f "$root/src/kfoundation/cli.py" ]; then
+        root="$(cd "$root" && pwd)"
+        if [ -x "$root/.venv/bin/kf" ]; then exec "$root/.venv/bin/kf" "$@"; fi
+        exec uv run --quiet --project "$root" kf "$@"
+    fi
+done
+if command -v kf >/dev/null 2>&1; then exec kf "$@"; fi
+echo "error: kfoundation not found; set KF_PROJECT to its checkout or install it (pip install -e <checkout>)" >&2
+exit 127

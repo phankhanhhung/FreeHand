@@ -26,6 +26,9 @@ from freehand.runtime import auth, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
+# Skills that ship with this harness. They come first, so the person's own and a trusted project's skill of the same
+# name replace them.
+BUNDLED_SKILLS = Path(__file__).resolve().parent / "skills"
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
                   providers.COPILOT: "auto"}
@@ -1021,8 +1024,9 @@ def front_matter(text: str) -> dict[str, str]:
 
 
 def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
-    """Where skills are looked for: the person's own, then (in a folder they trust) the repository's and cwd's."""
-    dirs = [auth.home() / "skills"]
+    """Where skills are looked for: the bundled ones, the person's own, then (in a folder they trust) the repository's
+    and cwd's."""
+    dirs = [BUNDLED_SKILLS, auth.home() / "skills"]
     if project:
         cwd = cwd.resolve()
         for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
