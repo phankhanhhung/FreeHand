@@ -20,7 +20,9 @@ from freehand.knowledge_store import event
 PARENS = re.compile(r'\(([^()\r\n]{2,100})\)')
 SHORT = re.compile(r'[A-ZĐÀ-Ỹ][\w.\-]{1,16}')
 MARKER = re.compile(r'(?i)^(?:sau đây (?:được )?gọi (?:tắt )?là|gọi tắt là|viết tắt(?: là)?|'
-                    r'còn gọi là|tên cũ|aka|also known as|formerly|abbreviated as)\s*:?\s+')
+                    r'gọi là|còn gọi là|tên cũ|aka|also known as|formerly|abbreviated as)\s*:?\s+')
+PARTY_ROLE = re.compile(r'(?:bên [a-z0-9]|nhà thầu|chủ đầu tư|bên giao thầu|bên nhận thầu|ban)', re.IGNORECASE)
+PARTY_END = re.compile(r'[.;]\s+|,\s+(?=theo hợp đồng\b|do [^,;.]{1,70} thuê\b)', re.IGNORECASE)
 EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w{2,}(?!\w)')
 TOKEN = re.compile(r'\w+')
 
@@ -41,13 +43,16 @@ def explicit(line: str):
     for match in PARENS.finditer(line):
         raw = match[1].strip()
         alias = MARKER.sub('', raw).strip(' \t“”"\'')
-        if not (raw != alias or (alias.isupper() and SHORT.fullmatch(alias))):
-            continue
         left = line[max(0, match.start() - 240):match.start()]
         right = line[match.end():match.end() + 256].lstrip()
+        # Mixed-case roles are meaningful at an explicit party boundary, not in arbitrary parentheses.
+        party_role = PARTY_ROLE.fullmatch(alias) and (right.startswith(':') or ':' in left)
+        if not (raw != alias or party_role or (alias.isupper() and SHORT.fullmatch(alias))):
+            continue
         if right.startswith(':'):
             # 'Bên giao thầu (CĐT): Công ty ...' names the party on the right.
-            party = re.split(r'[.;]\s+', right[1:], maxsplit=1)[0]
+            # A trailing contract qualifier is not part of the party name. Keep ordinary commas in names.
+            party = PARTY_END.split(right[1:], maxsplit=1)[0]
             yield artifacts.normalized(party.strip(' .;')), alias, 'role'
         for anchor in endings(left):
             yield anchor, alias, 'definition'

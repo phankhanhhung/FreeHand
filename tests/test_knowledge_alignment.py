@@ -165,3 +165,58 @@ def test_no_proof_after_rejection_or_changed_bytes(reg, tmp_path):
     reg('rate-proof', pair['id'], error='Source changed')
     decide(reg, pair['id'], action='reject')
     reg('rate-proof', pair['id'], error='rejected')
+
+
+def test_page_after_status_concept_and_stale_filter(reg, tmp_path):
+    f = write(tmp_path)
+    data = json.loads(f.read_text())
+    for i in range(5):
+        name = f'other{i}'
+        data['concepts'].append(dict(id=name, type='Pilot', label=name))
+        data['documents'].append(dict(id=name, path='caseadoption.txt', links=[
+            dict(page=1, quote='Adoption rate', concept='@' + name, signature=PERCENT)]))
+    f.write_text(json.dumps(data))
+    reg('apply', f)
+    pairs = reg('align', 1, '--queue')['results']
+    decide(reg, pairs[1]['id'], 'reject')
+    f.write_text(json.dumps(dict(module='policy', relations=[
+        dict(source='@ap_dung', target='@adoption', relation='distinct')])))
+    reg('apply', f)
+    page = reg('alignments', '--status', 'pending', '--limit', 2)
+    assert [p['rhs'] for p in page['results']] == [4, 5] and page['next_offset'] == 2
+    last = reg('alignments', '--status', 'pending', '--limit', 2, '--offset', 2)
+    assert [p['rhs'] for p in last['results']] == [6, 7] and 'next_offset' not in last
+    only, = reg('alignments', '--concept', '@other4', '--limit', 1)['results']
+    assert only['rhs'] == 7
+    assert reg('alignments', '--status', 'pending', '--history')['results'][0]['stale']
+    assert 'other4' in reg('alignments', '--html', '--limit', 1, raw=True)
+
+
+def test_exact_lookup_does_not_materialize_entire_catalog(reg, tmp_path, monkeypatch):
+    reg('apply', write(tmp_path))
+    reg('align', 1, 2, '--queue')
+    original = alignment.signatures
+    selections = []
+
+    def capture(*args, **kwargs):
+        selections.append(kwargs.get('ids'))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(alignment, 'signatures', capture)
+    reg('align', 2, 1)
+    reg('rate-proof', 1, raw=True)
+    assert selections == [{1, 2}, {1, 2}]
+
+
+def test_benchmark_fixture_repeatable_without_clock_thresholds():
+    import runpy
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / 'scripts/knowledge_benchmark.py'
+    bench = runpy.run_path(str(script))
+    first, second = bench['bench'](24, 2), bench['bench'](24, 1)
+    for key in ('first_page', 'exact_pair', 'detail'):
+        assert len(first[key]['samples_ms']) == 2
+        assert first[key]['output_sha256'] == second[key]['output_sha256']
+    assert all(r['expected'] == r['observed'] for r in bench['definitions']().values())
+    assert bench['score']({(0, 'NT')}, {(1, 'NT')})['correct'] == 0

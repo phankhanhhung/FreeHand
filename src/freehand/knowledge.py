@@ -344,23 +344,21 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
     if args.operation == 'namespaces':
         return dict(results=[dict(r) for r in db.execute('SELECT * FROM namespaces ORDER BY namespace')])
     module = registry_module(db)
-    if args.operation in ('signatures', 'alignments'):
-        rows = (alignment.signatures if args.operation == 'signatures' else alignment.queue)(db, args.history)
-        if args.operation == 'signatures':
-            if args.concept:
-                key = resolve(db, 'concept', args.concept)['id']
-                rows = [r for r in rows if r['concept'] == key]
-            if args.doc:
-                rows = [r for r in rows if r['doc'] == args.doc]
-        else:
-            if args.concept:
-                key = resolve(db, 'concept', args.concept)['id']
-                rows = [r for r in rows if key in (r['left']['concept'], r['right']['concept'])]
-            if args.status:
-                rows = [r for r in rows if r['status'] == args.status and (args.history or not r['stale'])]
-            if args.html:
-                return alignment.report(rows, args.namespace)
+    if args.operation == 'signatures':
+        rows = alignment.signatures(db, args.history)
+        if args.concept:
+            key = resolve(db, 'concept', args.concept)['id']
+            rows = [r for r in rows if r['concept'] == key]
+        if args.doc:
+            rows = [r for r in rows if r['doc'] == args.doc]
         return dict(module=module, **paged(rows[args.offset:], args))
+    if args.operation == 'alignments':
+        concept = resolve(db, 'concept', args.concept)['id'] if args.concept else None
+        rows = alignment.queue(db, args.history, status=args.status, concept=concept,
+                               offset=0 if args.html else args.offset, limit=None if args.html else args.limit + 1)
+        if args.html:
+            return alignment.report(rows, args.namespace)
+        return dict(module=module, **paged(rows, args))
     if args.operation == 'align':
         rows = alignment.align(db, args.left, args.right, args.queue)
         return dict(module=module, queued=args.queue, total=len(rows), **paged(rows[args.offset:], args))

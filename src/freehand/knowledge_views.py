@@ -164,8 +164,7 @@ def queue(db, args, off):
     if kind == 'alias':
         rows = aliases.proposals(db, Namespace(history=history, doc=None, offset=off, limit=LIMIT))
     else:
-        rows = [r for r in alignment.queue(db, history) if history or (r['status'] == 'pending' and not r['stale'])]
-        rows = rows[off:off+LIMIT+1]
+        rows = alignment.queue(db, history, status=None if history else 'pending', offset=off, limit=LIMIT+1)
 
     def row(r):
         desc = (r['alias'] + ' → ' + r['label'] if kind == 'alias'

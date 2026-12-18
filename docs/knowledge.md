@@ -428,3 +428,28 @@ hash can link back to its page. An unregistered hash is labeled, never substitut
 
 Use the CLI for imports, compiler runs, generating proposals, snapshots, migration and impact replays. The web
 interface has no route to run shell commands, `apply` a manifest, or use `kf --trust` on behalf of a reviewer.
+
+## Measure local registry operations (Phase 7)
+
+Run the same benchmark script with each code revision's `src` on `PYTHONPATH`, using the same Python/SQLite,
+fixture sizes and repetition count. It works without a model, credentials, kfoundation or an existing registry:
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/knowledge_benchmark.py --sizes 100 1000 5000 --repeat 11 > run.json
+```
+
+The synthetic registry uses one document, N definitions and N−1 queued comparisons. Timings cover a warmed
+SQLite in-memory connection, not the server, network or browser. `detail` loads one comparison for review,
+`first_page` renders the first pending table (20 rows and pagination), and `exact_pair` compares two IDs.
+Each operation has one warm-up, a median in milliseconds, all individual samples and a checksum of canonical
+output. Compare checksums **before** reporting speedups. Do not make CI depend on wall-clock thresholds.
+A full unfiltered export, matching one ID to all others or a deep offset may still inspect many records.
+
+`--datasets /path/to/onto2/datasets` additionally scores proposed `(party, local alias)` pairs from explicit
+`role` and `definition` rules in seven hash-pinned fictional contracts. The supplied party names are inputs,
+not discovered entities. A proposal is not an acceptance. Do not count contract files shared by multiple cases
+as additional independent examples. `roles` are development cases; `holdout` names the second evaluation split.
+After the first evaluation, those misses informed further fixes, so its subsequent results are regression scores,
+**not** estimates on new documents. `definitions` tests ten supplied signatures, not automatic translation of
+natural language. No token or cost savings can be inferred from these timings; use fresh paired agent sessions
+and `freehand profile --compare` for that separate measurement.

@@ -197,3 +197,32 @@ def test_typo_matching_excludes_numbers_and_does_not_bind_candidates(reg, tmp_pa
     p, = reg('proposals')['results']
     assert p['mentions'][0]['rule'] == 'one-typo' and p['entity'] == 'client'
     assert reg('entity', p['alias'])['results'] == []
+
+
+@pytest.mark.parametrize('tail,expected', [(', theo hợp đồng tư vấn số 9.', True), (', chi nhánh miền Nam.', False),
+                                           (', Công ty khác.', False), (', THEO HỢP ĐỒNG số 2.', True)])
+def test_role_contract_qualifier_not_an_arbitrary_name_prefix(reg, tmp_path, tail, expected):
+    body = 'Tư vấn giám sát (TVGS): Công ty CP Vạn Thủy' + tail
+    reg('apply', manifest(tmp_path, body=body))
+    reg('discover', '--doc', 'contract')
+    found = {row['alias'] for row in reg('proposals')['results']}
+    assert ('TVGS' in found) is expected
+    assert not reg('entity', 'TVGS')['results']
+
+
+@pytest.mark.parametrize('body,alias', [
+    ('Bên cung ứng (Bên C): Công ty CP Vạn Thủy.', 'Bên C'),
+    ('1.2. Nhà thầu: Công ty CP Vạn Thủy (Nhà thầu).', 'Nhà thầu'),
+    ('Đơn vị: Công ty CP Vạn Thủy (gọi là Đơn vị xanh).', 'Đơn vị xanh'),
+    ('Giám sát (GS): Công ty CP Vạn Thủy, do đơn vị khác thuê.', 'GS'),
+    ('Công ty CP Vạn Thủy (Ban) đã ký hợp đồng.', None),
+    ('Nhà thầu: Công ty CP Vạn Thủy (đã hết hạn).', None),
+    ('Bên cung ứng (Bên B): Công ty CP Vạn Thủy, chi nhánh khác.', None),
+])
+def test_mixed_case_party_aliases_need_a_party_boundary_or_definition(reg, tmp_path, body, alias):
+    reg('apply', manifest(tmp_path, body=body))
+    reg('discover', '--doc', 'contract')
+    rows = reg('proposals')['results']
+    assert [r['alias'] for r in rows] == ([alias] if alias else [])
+    if alias:
+        assert not reg('entity', alias)['results']

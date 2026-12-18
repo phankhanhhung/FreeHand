@@ -128,16 +128,21 @@ def compare(left: dict, right: dict) -> dict:
     return dict(result, relation=relation)
 
 
-def signatures(db: sqlite3.Connection, history: bool = False) -> list[dict]:
-    if not installed(db):
+def signatures(db: sqlite3.Connection, history: bool = False, *, ids: set[int] | None = None) -> list[dict]:
+    if (ids is not None and not ids) or not installed(db):
         return []
-    sql = '''SELECT s.*,d.path,d.sha256,c.revision AS current_revision,t.k_type,t.label,t.property
-             FROM concept_signatures s JOIN documents d USING(doc,revision) JOIN current_docs c USING(doc)
-             JOIN terms t ON t.kind='concept' AND t.id=s.concept WHERE s.namespace=scope()'''
-    if not history:
-        sql += ' AND s.revision=c.revision'
+    # A keyed review should not deserialize unrelated definitions or group every document revision.
+    sql = """SELECT s.*,d.path,d.sha256,t.k_type,t.label,t.property,
+             (SELECT max(c.revision) FROM documents c WHERE c.doc=s.doc) AS current_revision
+             FROM concept_signatures s JOIN documents d USING(doc,revision)
+             JOIN terms t ON t.kind='concept' AND t.id=s.concept WHERE s.namespace=scope()"""
+    params = sorted(ids or ())
+    if params:
+        sql += ' AND s.id IN (' + ','.join('?' for _ in params) + ')'
     rows = []
-    for r in db.execute(sql + ' ORDER BY s.id'):
+    for r in db.execute(sql + ' ORDER BY s.id', params):
+        if not history and r['revision'] != r['current_revision']:
+            continue
         record = dict(r)
         record['signature'] = json.loads(record.pop('body'))
         rows.append(record)
@@ -166,7 +171,8 @@ def assess(db: sqlite3.Connection, left: dict, right: dict) -> dict:
 
 
 def align(db: sqlite3.Connection, left_id: int, right_id: int | None, save: bool) -> list[dict]:
-    current = {s['id']: s for s in signatures(db)}
+    selected = {left_id, right_id} if right_id is not None else None
+    current = {s['id']: s for s in signatures(db, ids=selected)}
     if left_id == right_id or left_id not in current or (right_id is not None and right_id not in current):
         raise ValueError('Expected different current signature IDs in this namespace')
     seed = current[left_id]
@@ -199,21 +205,43 @@ def align(db: sqlite3.Connection, left_id: int, right_id: int | None, save: bool
     return rows
 
 
-def queue(db: sqlite3.Connection, history: bool = False, key: int | None = None) -> list[dict]:
-    if not installed(db):
+def queue(db: sqlite3.Connection, history: bool = False, key: int | None = None, *, status: str | None = None,
+          concept: str | None = None, offset: int = 0, limit: int | None = None) -> list[dict]:
+    if limit == 0 or not installed(db):
         return []
-    by_id = {s['id']: s for s in signatures(db, history)}
+    sql = 'SELECT * FROM concept_alignments WHERE namespace=scope()'
+    params = []
+    if key is not None:
+        sql += ' AND id=?'
+        params.append(key)
+    if status:
+        sql += ' AND status=?'
+        params.append(status)
+    cursor = db.execute(sql + ' ORDER BY id', params)
     rows = []
-    sql = 'SELECT * FROM concept_alignments WHERE namespace=scope() AND (? IS NULL OR id=?) ORDER BY id'
-    for r in db.execute(sql, (key, key)):
-        if r['lhs'] not in by_id or r['rhs'] not in by_id:
-            continue
-        left, right = by_id[r['lhs']], by_id[r['rhs']]
-        record = dict(r)
-        result = json.loads(record.pop('assessment'))
-        stale = any(s['current_revision'] != s['revision'] for s in (left, right))
-        stale = stale or result != assess(db, left, right)
-        rows.append(dict(record, left=left, right=right, stale=stale, **result))
+    # A relation can become stale even without a document revision. Page after all visibility checks.
+    batch = min(128, limit or 128)
+    while group := cursor.fetchmany(batch):
+        ids = {r[side] for r in group for side in ('lhs', 'rhs')}
+        by_id = {s['id']: s for s in signatures(db, history, ids=ids)}
+        for r in group:
+            if r['lhs'] not in by_id or r['rhs'] not in by_id:
+                continue
+            left, right = by_id[r['lhs']], by_id[r['rhs']]
+            if concept and concept not in (left['concept'], right['concept']):
+                continue
+            record = dict(r)
+            result = json.loads(record.pop('assessment'))
+            stale = any(s['current_revision'] != s['revision'] for s in (left, right))
+            stale = stale or result != assess(db, left, right)
+            if status and not history and stale:
+                continue
+            if offset:
+                offset -= 1
+                continue
+            rows.append(dict(record, left=left, right=right, stale=stale, **result))
+            if len(rows) == limit:
+                return rows
     return rows
 
 
