@@ -292,6 +292,25 @@ def registry_module(db: sqlite3.Connection) -> str:
     return row[0]
 
 
+def inspect_document(db: sqlite3.Connection, args: argparse.Namespace) -> dict:
+    # A hash also finds renamed copies. A path or supplied ID can point to newer, different bytes.
+    with artifacts.open_index(args.file) as (index, digest, _):
+        pages = index.execute('SELECT count(*) FROM pages').fetchone()[0]
+    sql = """
+        SELECT d.doc,d.revision,d.path,d.sha256,c.revision AS current_revision,
+               (SELECT count(*) FROM links l WHERE l.doc=d.doc AND l.revision=d.revision) AS links
+        FROM documents d JOIN current_docs c ON c.doc=d.doc
+        WHERE d.sha256=:digest OR (d.revision=c.revision AND (d.path=:path OR d.doc=:doc))
+        ORDER BY d.revision=c.revision DESC,d.sha256=:digest DESC,d.doc,d.revision DESC
+        LIMIT :limit OFFSET :offset
+    """
+    path = str(args.file.absolute())
+    params = dict(path=path, digest=digest, doc=args.doc, limit=args.limit + 1, offset=args.offset)
+    rows = [dict(row, current=row['revision'] == row['current_revision'], same_path=row['path'] == path,
+                 same_content=row['sha256'] == digest) for row in db.execute(sql, params)]
+    return dict(sha256=digest, pages=pages, **paged(rows, args))
+
+
 def suggest(db: sqlite3.Connection, args: argparse.Namespace) -> dict:
     # A name in the text is only a candidate. Show homonyms separately, never insert links here.
     names = db.execute('SELECT kind,id,spelling,folded FROM names ORDER BY kind,id,folded').fetchall()
@@ -336,6 +355,8 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
     module = registry_module(db)
     if args.operation == 'source':
         return source(db, args)
+    if args.operation == 'inspect':
+        return dict(module=module, **inspect_document(db, args))
     if args.operation == 'suggest':
         return dict(module=module, **suggest(db, args))
     if args.operation == 'form':
@@ -387,6 +408,9 @@ def register(sub: Any) -> None:
         p.add_argument('name', nargs='?')
     docs = actions.add_parser('documents', help='list document revisions and hashes')
     lookup = actions.add_parser('find', help='filter citations by entity, concept, K declaration or source')
+    inspect = actions.add_parser('inspect', help='match a file to known revisions by hash, path or document ID')
+    inspect.add_argument('file', type=Path)
+    inspect.add_argument('--doc', help='also show the current revision of this document ID')
     preview = actions.add_parser('suggest', help='find candidate aliases on pages without binding them')
     preview.add_argument('file', type=Path)
     page = actions.add_parser('source', help='print one original page for kf quotes, checking the document digest')
@@ -395,7 +419,7 @@ def register(sub: Any) -> None:
     page.add_argument('--page', type=int, required=True)
     for p in (docs, lookup):
         p.add_argument('--history', action='store_true', help='include superseded revisions')
-    for p in (docs, lookup, preview):
+    for p in (docs, lookup, preview, inspect):
         p.add_argument('--limit', type=int, default=20)
         p.add_argument('--offset', type=int, default=0)
     lookup.add_argument('--concept')

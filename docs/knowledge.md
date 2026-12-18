@@ -5,6 +5,23 @@
 Use a **separate SQLite file per project and target K module**, local to a trust boundary. Point `--db` at a new
 path, not at `kf --db` or a page cache. Modules imported by the target module can still supply types and rules.
 
+## Start with the bundled skill
+
+New sessions discover [knowledge](../src/freehand/skills/knowledge/SKILL.md) alongside Fastpath and kf.
+Use `/knowledge Check report.pdf against local.sqlite; propose only missing links, do not save` in chat.
+The skill guides the agent; file uploads do not trigger background ingestion. For direct CLI use:
+
+```bash
+freehand knowledge --db local.sqlite inspect report.pdf --doc report17
+```
+
+`inspect` reads an existing registry without writing it. It returns the input hash, page count and matching
+revisions, including documents without links. `same_content` matches the bytes even under a different filename.
+`current` distinguishes live records from historical matches. A current record with `same_path` or the optional
+`--doc` ID can have different content. Use `current_revision` when reviewing a replacement; never treat a path
+match alone as proof of identity. `links` is a count, not a guarantee of complete coverage. Page through results
+with `--limit` and `--offset`. Use `suggest` to find possible names in new content; these are not approvals.
+
 ## Reproducible two-source example
 
 In a fresh directory, create these two UTF-8 sources and a reviewed JSON manifest:

@@ -155,3 +155,42 @@ def test_mismatched_types_and_duplicate_json_keys(call, manifest, tmp_path):
     f = tmp_path / 'duplicate.json'
     f.write_text('{"module":"a", "module":"b"}', encoding='utf-8')
     call('apply', f, error='Duplicate JSON field')
+
+
+def test_inspect_renamed_new_changed_and_historical_files_without_rebinding(call, manifest, tmp_path):
+    call('apply', write(tmp_path, manifest))
+    initial = call('documents', '--history')
+    a = tmp_path / 'a.txt'
+    copy = tmp_path / 'renamed.txt'
+    copy.write_bytes(a.read_bytes())
+    match, = call('inspect', copy)['results']
+    assert match['current'] and match['same_content'] and not match['same_path']
+    assert match['doc'] == 'A' and match['revision'] == 1 and match['links'] == 2
+    new = tmp_path / 'next.txt'
+    new.write_text('Unregistered source', encoding='utf-8')
+    assert call('inspect', new)['results'] == []
+    by_id, = call('inspect', new, '--doc', 'A')['results']
+    assert by_id['current'] and not by_id['same_content'] and not by_id['same_path']
+    a.write_bytes(a.read_bytes() + b'\nnew terms')
+    edited, = call('inspect', a)['results']
+    assert edited['same_path'] and not edited['same_content']
+    assert initial == call('documents', '--history')
+    manifest['documents'][0]['replaces'] = 1
+    call('apply', write(tmp_path, manifest))
+    result = call('inspect', copy, '--doc', 'A', '--limit', 1)
+    assert result['results'][0]['revision'] == 2 and not result['results'][0]['same_content']
+    old, = call('inspect', copy, '--doc', 'A', '--offset', result['next_offset'])['results']
+    assert old['revision'] == 1 and old['current_revision'] == 2
+    assert old['same_content'] and not old['current']
+
+
+def test_inspect_reports_all_ids_even_without_links(call, tmp_path):
+    pdf = tmp_path / 'a.pdf'
+    pdf.write_bytes(tiny_pdf())
+    docs = [{'id': key, 'path': pdf.name, 'links': []} for key in ('one', 'two')]
+    call('apply', write(tmp_path, {'module': 'policy', 'documents': docs}))
+    result = call('inspect', pdf)
+    assert result['module'] == 'policy' and result['pages'] == 1
+    assert result['sha256'] == hashlib.sha256(pdf.read_bytes()).hexdigest()
+    assert [(r['doc'], r['links']) for r in result['results']] == [('one', 0), ('two', 0)]
+    assert call('find')['results'] == []

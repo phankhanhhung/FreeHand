@@ -30,3 +30,15 @@ def test_bundled_skills_are_offered_everywhere_and_a_personal_one_replaces_them(
     mine.mkdir(parents=True)
     (mine / "SKILL.md").write_text("---\nname: kf\ndescription: my own kf\n---\n")
     assert [(s["name"], s["description"]) for s in session.skills(work)] == [("kf", "my own kf")]
+
+
+def test_knowledge_skill_is_discoverable_and_receives_slash_arguments(tmp_path, monkeypatch):
+    from freehand import usercommands
+
+    monkeypatch.setattr(session, 'BUNDLED_SKILLS', BUNDLED)
+    skill, = (s for s in session.skills(tmp_path, project=False) if s['name'] == 'knowledge')
+    assert skill['model_invocation'] and 'Fastpath' in skill['description']
+    assert '- knowledge: ' in session.context_block(tmp_path, project=False)
+    prompt = usercommands.expand(tmp_path, '/knowledge Đối chiếu hồ sơ 17', project=False)
+    assert str(BUNDLED / 'knowledge' / 'SKILL.md') in prompt
+    assert prompt.endswith('Đối chiếu hồ sơ 17')
