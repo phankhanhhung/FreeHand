@@ -120,3 +120,12 @@ Chạy lại với `--plan PLAN --out DRAFT [--ask ENTITY.PROPERTY]`. Không l�
 `report.json` ghi `quotes/fill/check` khi có dữ kiện; `checked` không chứng minh bản dịch đúng hoặc đủ. Báo cả phần
 chưa dịch. `--previous BUILD` chỉ so theo vị trí dòng, không thay phân tích ảnh hưởng. Khi nguồn đổi, đối chiếu
 `prior-links.json`, trích dẫn và module K ngoài trước khi đề xuất phiên bản mới. Không tự `apply`, `--trust` hay duyệt.
+
+## 7. Khi tài liệu, chú giải hoặc luật K đổi (Phase 5)
+
+Thêm `--freeze` khi `reg compile` từng bản với đúng module và import ở thời điểm đó. Dùng `freehand impact OLD NEW`
+để xem dòng, trích dẫn, dữ kiện, luật và đường tới câu hỏi. Preview chỉ so hai bản dựng đáng tin trong cùng hồ sơ,
+không cần DB hay kf, không tự duyệt. Không dùng module hiện tại để giả lập một bản lịch sử bị mất. Đường trên đồ thị
+chỉ là ứng viên; không có đường không có nghĩa là không ảnh hưởng. Chỉ dùng `--replay-reviewed` khi được phép dùng
+`--trust` trong bộ nhớ cho cả hai mô hình. Báo trạng thái/giá trị hai bên, tiền đề thực dùng, nguồn và dòng chưa dịch;
+phân biệt kết luận đổi, căn cứ đổi và kết quả chưa xác định. Không sửa kho theo báo cáo này.

@@ -251,7 +251,7 @@ def check(args: argparse.Namespace, module: str, output: Path, form: str, rules:
         return dict(result, status='no_k')
     exe = args.kf.absolute() if args.kf else Path(__file__).parent / 'skills/kf/scripts/kf'
     flags = [str(exe), '--path', str(output)]
-    if args.module_path:
+    if args.module_path and not args.freeze:
         flags += ['--path', str(args.module_path.absolute())]
 
     def run(*command: str) -> bool:
@@ -413,12 +413,18 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
         dump(output / 'manifest.json', manifest)
         dump(output / 'plan.json', plan or dict(identity, blocks={}))
         form = make_form(db, module, links, identity, args.ask)
+        if args.freeze:
+            from freehand import knowledge_impact
+            knowledge_impact.freeze_modules(output, module, args.module_path)
         checked = check(args, module, output, form, rules, index, {r['page'] for r in links if 'value' in r})
         result = dict(identity, format=FORMAT, pages=total_pages, blank_pages=blank, blocks=sum(counts.values()),
                       coverage=dict(counts), kinds=dict(kinds), delta=dict(delta), laws=len(rules),
                       fact_sources=sum('value' in r for r in links), reused_links=reused,
                       prior_revision=current['revision'] if current else None, changed=bool(current and not same),
                       validation=checked['status'], published=False)
+        if args.freeze and checked['status'] == 'checked':
+            exe = args.kf.absolute() if args.kf else knowledge_impact.LAUNCHER
+            result['impact_sha256'] = knowledge_impact.record(db, output, identity, links, exe)
         dump(output / 'report.json', dict(result, checks=checked['checks']))
         return result
 
@@ -458,6 +464,7 @@ def register(actions: Any) -> None:
     cmd.add_argument('--module', help='target K module for a new registry (preview in memory)')
     cmd.add_argument('--module-path', type=Path, help='directory containing existing K modules')
     cmd.add_argument('--plan', type=Path, help='trusted, source-pinned JSON annotations')
+    cmd.add_argument('--freeze', action='store_true', help='capture local K imports and an index for freehand impact')
     cmd.add_argument('--previous', type=Path, help='trusted previous build for line deltas and parse reuse')
     cmd.add_argument('--ask', action='append', default=[], metavar='ENTITY.PROPERTY')
     cmd.add_argument('--kf', type=Path, help='explicit local kf executable instead of the bundled launcher')

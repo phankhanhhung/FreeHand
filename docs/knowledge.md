@@ -341,3 +341,50 @@ with its source context or bind the citation to its final reviewed declaration b
   a PDF changes. Before any authorized `apply`, review the full proposed set, including omissions and new terms,
   compare against the prior revision, and add the correct `replaces` yourself if needed. Use `apply --dry-run`
   first. A draft is never published automatically, even when all blocks are proposed and K passes.
+
+## Compare the effects of two builds (Phase 5)
+
+Add `--freeze` to each Phase 4 compile **at build time** to keep that version's local transitive `.k` imports,
+not the modules that happen to exist later. The check reads these copies. Put every imported `<name>.k` in the
+selected `--module-path` (including any library dependencies), or use a generated schema. A missing dependency
+aborts the frozen build. On success `kf ir --canonical` records the checked rule graph, queries and stable cited
+fact paths in `impact.json`; its checksum is in `report.json`. This option copies only reachable K modules, not
+the surrounding directory. Back up and protect the directory: it contains plaintext sources, rules and metadata.
+Old Phase 4 bundles lacking this index must be rebuilt from the **correct historical** inputs, not silently
+reconstructed with current modules. Only compare trusted builds of the same actual case, namespace, doc ID and
+module. Checksums detect accidental changes; they are not a signature or proof of document authority.
+
+```bash
+reg compile first.pdf --doc report17 --module-path modules_v1 --plan plan_v1.json \
+    --ask pilot17.pass_gate --freeze --out first_build
+reg compile revised.pdf --doc report17 --module-path modules_v2 --plan plan_v2.json \
+    --ask pilot17.pass_gate --freeze --out revised_build
+freehand impact first_build revised_build > preview.json
+# Only after reviewing both frozen models, to run the scratch K engine:
+freehand impact first_build revised_build --replay-reviewed > replay.json
+```
+
+- `impact` needs **no registry, original PDF or kf** for preview. It verifies the frozen index and `.k` files,
+  and reports changes to source lines (physical `page:line`, hash and coverage status), cited fact values or
+  citations alone, law definitions or their evidence, and imported module bytes. Digests of both indexes
+  distinguish different interpretations of the same PDF. Changed pending lines need human review even if
+  the modeled K answers stay the same. Line positions are not a paragraph alignment algorithm.
+- `before_candidate_path` / `after_candidate_path` is one shortest explanation in that build's static graph,
+  starting at a changed fact or rule. Paths can differ on deletion. The graph follows properties mentioned
+  in guards and right-hand sides to written properties, and coarsens different owners to bare property names.
+  It is a navigation aid: inactive guards and namesakes can match; backwards inference, defaults, inheritance,
+  newly inconsistent assumptions or other constraints may affect a query **without** a returned path. Preview
+  never asserts that a question is unaffected or that a potential change has been proved.
+- `--replay-reviewed` explicitly opts into `kf --trust ask` in two private scratch directories. No persistent
+  approval, `--db` or registry write. The currently installed kf is used on **both** frozen input sets; engine
+  versions are reported when provided. Replay runs **all** declared `Review` questions on each side, including
+  those without a static path. Set `KF_PROJECT` or `--kf` as for compile. Process failures give a nonzero exit
+  instead of an unchanged answer. A solver timeout or other incomplete result is `inconclusive`, not unchanged.
+- Questions match by `entity.property`, **not** by their ordinal. `added`/`removed` are not treated as changed
+  values. `changed` includes `undetermined` becoming `proven`. `same_status` is not proof of the same definite
+  answer. `premise_set_changed` compares stable fact paths and the IDs of the other premises in the selected
+  proofs, not `g1` vs `g2` numbering, and not all possible proofs. Inspect `used_changed_facts`/`used_changed_rules`
+  for cited premises changed in place. `changes` carries both versions of source citations for review.
+
+This is a pairwise, offline report for one compiled document and its imported K code. It is not a registry-wide
+invalidation service, a watcher, or evidence that unmodeled prose has no consequences in the real world.
