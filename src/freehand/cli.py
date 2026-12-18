@@ -1226,6 +1226,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--api-base", help="API base URL, e.g. https://openrouter.ai/api/v1 for --provider openai-chat")
     parser.add_argument("--api-key-env", help="environment variable that holds the API key")
     sub = parser.add_subparsers(dest="command")
+    from freehand import artifacts, efficiency
+    artifacts.register(sub)
+    p = sub.add_parser("profile", help="show measured token, cost, time and tool counters as JSON")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("id", nargs="?", help="session ID prefix (default: latest here)")
+    source.add_argument("--compare", type=Path, metavar="PAIRS.json", help="compare paired, independently scored runs")
+    p.set_defaults(func=efficiency.run)
     p = sub.add_parser("login", help="Continue with ChatGPT (your ChatGPT plan), or save an API key: "
                                      "`login openai`, `login anthropic`, or sign in with `login copilot`")
     p.add_argument("service", nargs="?", default="chatgpt", choices=["chatgpt", "copilot", *KEY_SERVICES,

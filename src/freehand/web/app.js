@@ -5515,10 +5515,14 @@ const tryAgain = guard(async (n, text) => {
 
 const branch = guard(async (n) => {
   if (view.state && view.state.busy) { toast("this waits until the model is done"); return; }
+  const load = sessionLoad;
   const done = await api(at("branch"), { n });
+  if (load !== sessionLoad) return;
   await openSession(done.id);
+  if (view.session !== done.id) return;
   loadOverview();
-  toast("branched into a new chat");
+  toast("New branch · choose a model or press Esc to keep the current one");
+  pickModelAndEffort();
 });
 
 function pickRewind() {
@@ -5529,6 +5533,45 @@ function pickRewind() {
 
 const KINDS = { user: ["You", "#3a78ff"], assistant: ["The model", "#7a4dff"], reasoning: ["Thinking", "#d43dd0"],
                 call: ["Commands", "#ff4d8d"], result: ["Output", "#ff8a2a"], note: ["Notes", "#9aa0a8"] };
+
+function profilePanel(data) {
+  const p = data.profile;
+  const panel = el("details", "efficiency");
+  const cost = p.cost_usd == null ? "Not priced" : `$${p.cost_usd.toFixed(4)}`;
+  const summary = el("summary", "", p.branch ? "Branch efficiency" : "Session efficiency");
+  summary.append(el("span", "sub", ` · ${plural(p.model_calls, "call")} · ${cost}`));
+  const metrics = el("dl");
+  for (const [label, value] of [
+    ["Total input tokens", p.input_tokens], ["Plain input", p.plain_tokens], ["Cache reads", p.cached_tokens],
+    ["Cache writes", p.cache_write_tokens], ["Output tokens", p.output_tokens], ["Model time", `${p.model_s}s`],
+    ["Bash time", `${p.tool_s}s`], ["Commands run", p.commands], ["Repeated commands", p.repeated],
+    ["Failed commands", p.failed], ["Guarded commands run", p.guarded], ["Skipped steps", p.skipped],
+    ["Outputs over 10k chars", p.large_outputs], ["Output chars withheld", p.omitted_chars],
+  ]) metrics.append(el("dt", "", label), el("dd", "", value.toLocaleString()));
+  const label = el("label", "", "Successful command output");
+  const select = el("select");
+  for (const [value, text] of [["", "Default"], ["8000", "8,000 chars"], ["2000", "2,000 chars"],
+                               ["0", "File only"]]) select.add(new Option(text, value));
+  const initial = String(data.success_output_chars ?? "");
+  if (![...select.options].some(o => o.value === initial)) select.add(new Option(`${initial} chars`, initial));
+  select.value = initial;
+  const sid = view.session;
+  let last = initial;
+  select.addEventListener("change", guard(async () => {
+    if (view.session !== sid) return;
+    select.disabled = true;
+    try {
+      const { state } = await api(at("config"), { key: "success_output_chars",
+        value: select.value === "" ? null : Number(select.value) });
+      last = select.value;
+      if (view.session === sid) toast(state.busy ? "Output limit queued for the next turn" : "Output limit saved");
+    } finally { select.disabled = false; select.value = last; }
+  }));
+  label.append(select);
+  panel.append(summary, metrics, label, el("p", "sub", "This chat only. Full logs stay on disk. Errors keep the "
+    + "normal limit. Repeated commands may be necessary."));
+  return panel;
+}
 
 const showContext = guard(async () => {
   if (!view.session) { toast("no session yet"); return; }
@@ -5577,7 +5620,9 @@ const showContext = guard(async () => {
   });
   const path = el("button", "btn", "Copy the file's path");
   path.addEventListener("click", () => copy(data.path, "path copied"));
-  openDrawer("context", "The model's context", [path], [lede, strip, legend, table]);
+  const body = [lede, strip, legend, table];
+  if (data.profile) body.splice(1, 0, profilePanel(data));
+  openDrawer("context", "The model's context", [path], body);
 });
 
 // ---- settings -----------------------------------------------------------------------------------------------------

@@ -306,7 +306,9 @@ def save_setting(key: str, value: Any) -> None:
 
 
 def save_session_setting(config: dict[str, Any], key: str, value: Any) -> None:
-    """A model selected in an older connection must not overwrite a different new-session default."""
+    """A model selected in a branch or an older connection must not overwrite a new-session default."""
+    if config.get("branch_local") and key in ("model", "reasoning_effort"):
+        return
     with _settings_lock():
         data = read_settings()
         if data.get("active_connection") and config.get("connection_id") != data["active_connection"]:
@@ -696,6 +698,14 @@ def find(prefix: str) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def mark_branch(d: Path, agent: Any) -> None:
+    # Keep model/effort picks local even after resuming the copy in another client.
+    path = d / "config.json"
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    _atomic_write_json(path, {**cfg, "branch_local": True})
+    agent.journal("branch_start")
+
+
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
          rewind_users: int | None = None) -> Path:
     """A new session in *d*'s folder holding its conversation: the transcript (or *items*, the part of it kept),
@@ -741,6 +751,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     copy.log_to_stderr = False
     copy.start()
     copy.items = list(items)
+    mark_branch(new, copy)
     copy.save_transcript()
     copy.save_meta()
     title = src.get("title") or "Untitled"
@@ -899,6 +910,8 @@ def export_markdown(d: Path, max_output_lines: int = 60) -> str:
             if len(body) > max_output_lines:
                 body = body[: max_output_lines // 2] + [f"… {len(body) - max_output_lines} lines …"] + body[-max_output_lines // 2:]
             status = "killed (timeout)" if ev.get("killed") else f"exit {ev.get('exit_code')}"
+            if ev.get("skipped"):
+                status = "skipped"
             out += [*body, f"[{status}, {ev.get('duration_s')}s]", fence, ""]
             open_console = False
         elif kind == "transcript_edit" and ev.get("viewed"):

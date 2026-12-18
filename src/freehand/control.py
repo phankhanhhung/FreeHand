@@ -19,7 +19,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import attachments, export, hooks, inputs, session, ui
+from freehand import attachments, efficiency, export, hooks, inputs, session, ui
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -143,6 +143,8 @@ def history(d: Path) -> list[dict[str, Any]]:
                 entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok,
                              status=(f"killed after {took}" if r.get("killed") else took if ok
                                      else f"exit {r.get('exit_code')} · {took}"))
+                if r.get("skipped"):
+                    entry["status"] = "skipped"
             elif not r:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
             out.append(entry)
@@ -1057,6 +1059,7 @@ class Controller:
         copy.log_to_stderr = False
         copy.start()
         copy.items = items
+        session.mark_branch(d, copy)
         copy.save_transcript()
         copy.save_meta()
         title = session.info(self.dir).get("title") or "Untitled"
@@ -1096,6 +1099,9 @@ class Controller:
         for r in rows:                               # the API counts tokens for the whole; an item gets its share
             r["tokens"] = round(tokens * r["chars"] / total) if tokens else round(r["chars"] / 4)
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
+                "profile": efficiency.profile(self.dir),
+                "success_output_chars": self.pending.get("success_output_chars",
+                                                         self.agent.cfg.get("success_output_chars")),
                 "path": str(self.dir / "transcript.json")}
 
     def configure(self, key: str, value: Any) -> None:
@@ -1107,7 +1113,10 @@ class Controller:
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
-        if key in ("progress_updates", "next_question"):
+        if key == "success_output_chars":
+            if value is not None and (type(value) is not int or not 0 <= value <= 40000):
+                raise ControlError("Success output must be a character limit between 0 and 40000 or null.")
+        elif key in ("progress_updates", "next_question"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
         elif key == "compaction":
@@ -1141,6 +1150,8 @@ class Controller:
         if key == "progress_updates":
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
+        if key == "success_output_chars":
+            return  # a limit for this conversation, not a new-session default
         if key in ("model", "reasoning_effort"):
             session.save_session_setting(self.agent.cfg, key, value)
         else:

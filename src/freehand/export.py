@@ -308,6 +308,8 @@ def export_html(d: Path) -> str:
             ok = r.get("exit_code") == 0 and not r.get("killed")
             side = ("killed (timeout)" if r.get("killed") else f"exit {r.get('exit_code')}") + (
                 f" · {r.get('duration_s')}s" if r.get("duration_s") is not None else "") if r else "interrupted"
+            if r.get("skipped"):
+                side = "skipped"
             lines = bash_output(e).rstrip("\n").splitlines()
             if len(lines) > MAX_OUTPUT_LINES:
                 half = MAX_OUTPUT_LINES // 2

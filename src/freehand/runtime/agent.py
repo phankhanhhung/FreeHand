@@ -55,6 +55,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import providers as _providers
     from . import compaction as _compaction
     from . import progress as _progress
+    from . import stepguard as _stepguard
     from . import shellenv as _shellenv
     from . import calltrace as _trace
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
@@ -63,6 +64,7 @@ except ImportError:                    # run as a script (container mode): its o
     import providers as _providers  # noqa: E402
     import compaction as _compaction  # noqa: E402
     import progress as _progress  # noqa: E402
+    import stepguard as _stepguard  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
@@ -740,6 +742,7 @@ class Agent:
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
+        self._batch = _stepguard.Batch()
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
         self.steerable = False                         # set by an interface someone types into (see Responses)
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
@@ -1503,7 +1506,24 @@ class Agent:
         gate = self.tools_gate
         while gate is not None and not gate.wait(0.2):   # no command before the snapshot it could be undone to
             self._check_cancel()
-        cmd = str(args.get("command") or "")
+        original = cmd = str(args.get("command") or "")
+        step: dict[str, Any] = {}
+        if cmd.startswith(_stepguard.PREFIX):
+            header, _, cmd = cmd.partition("\n")
+            try:
+                if not cmd.strip() or cmd.startswith(_stepguard.PREFIX):
+                    raise ValueError("expected one header followed by a command")
+                step = self._batch.check(header)
+            except (ValueError, RecursionError) as exc:
+                self._batch.stopped = True
+                message = f"Skipped: {exc}. No command ran."
+                outfile = self.out_path(k)
+                outfile.write_text(f"$ {original}\n{message}\n", encoding="utf-8")
+                self.journal("tool_result", tool="bash", skipped=True, exit_code=None, killed=False, duration_s=0,
+                             chars=0, output=str(outfile), call=k, reason=message)
+                return f"{message}\n[skipped]"
+            # Fail closed on every early return, hook refusal, timeout and exception.
+            self._batch.stopped = True
         raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
             self.cfg.get("bash_timeout_s") or 120)
         try:
@@ -1524,7 +1544,7 @@ class Agent:
         t1 = now()
         shell = shutil.which("bash") or shutil.which("sh") or "bash"
         with open(outfile, "wb") as f:
-            f.write(f"$ {cmd}\n".encode())
+            f.write(f"$ {original}\n".encode())
             f.flush()
             argv = [shell, "-lc", cmd]
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
@@ -1573,11 +1593,32 @@ class Agent:
                 f.seek(size - 2_000_000)
                 raw += f.read()
         text = raw.decode("utf-8", errors="replace")
-        prefix = f"$ {cmd}\n"
+        prefix = f"$ {original}\n"
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
-        self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
-        shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
+        limit = int(self.cfg.get("tool_output_max_chars") or 40000)
+        audit: dict[str, Any] = {}
+        if step:
+            requires = [self._batch.receipts[d][0] for d in step.get("after", [])]
+            audit = {"step": step["id"], "call": k, "requires": requires,
+                     "command_sha256": hashlib.sha256(cmd.encode()).hexdigest()}
+        hidden = False
+        if rc == 0 and not killed:
+            if step:
+                # Never accept a match on a truncation notice or on replacement characters from invalid UTF-8.
+                exact = text.removesuffix("\n") if len(raw) <= 65536 and "\ufffd" not in text else None
+                self._batch.receipts[step["id"]] = (k, exact)
+                self._batch.stopped = False
+            for budget in (self.cfg.get("success_output_chars"), step.get("output")):
+                if type(budget) is int and budget >= 0:
+                    if budget == 0:
+                        hidden = bool(text)
+                        break
+                    limit = min(limit, budget) if limit > 0 else budget
+        shown = f"[output saved: {outfile}]" if hidden else truncate_middle(text, limit, str(outfile))
+        omitted = len(text) if hidden else max(0, len(text) - limit) if limit > 0 else 0
+        self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1),
+                     chars=len(text), omitted_chars=omitted, output=str(outfile), **audit)
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
 
@@ -1840,6 +1881,7 @@ class Agent:
                 self.journal("assistant", text=reply)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
+            self._batch = _stepguard.Batch()
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")

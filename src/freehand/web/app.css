@@ -726,6 +726,15 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .d-body > .d-hunk:first-child { border-top: 0; }
 .d-note { color: var(--faint); padding: 6px 22px; }
 .lede { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+.efficiency { margin: 0 0 14px; border: 1px solid var(--hair); border-radius: 10px; padding: 10px 12px;
+              font-size: 13px; }
+.efficiency summary { cursor: pointer; font-weight: 500; }
+.efficiency dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; color: var(--muted); }
+.efficiency dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; color: var(--ink); }
+.efficiency label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; }
+.efficiency select { background: var(--side); color: inherit; border: 1px solid var(--hair); border-radius: 6px;
+                     padding: 4px; }
+.efficiency p { margin: 8px 0 0; }
 .strip { display: flex; gap: 2px; height: 22px; margin: 4px 0 8px; border-radius: 6px; overflow: hidden; }
 .strip i { min-width: 2px; border-radius: 2px; flex-shrink: 1; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
