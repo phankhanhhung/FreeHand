@@ -779,3 +779,35 @@ No registry or source is changed.
   route alone cannot refute effectiveness. Conflicting reviewed values for one input stop before K and are
   reported with both citations. The report includes the local K model, `used_premises`, evidence mappings,
   and open inputs. Results apply only to the explicitly reviewed inputs, not the entire dispute.
+
+#### Structured 8.4 profiles (`--profile d1-strict` and `--profile d2`)
+
+New plans should use a structured profile. The default `--profile d1` is kept solely for previously
+reviewed v1 plans and repeatable D1 regression. A v2 plan is pinned to the profile, act, selected passages and
+all verified IRs. The profile is selected explicitly and refuses a different contract SHA-256. Select the
+source passage with `--line`; use `--request-line` when separately selecting the other message for the email
+route. Header order is checked from the two source timestamps on the same clock. An explicitly selected
+pair is not itself evidence of assent, matching terms or authority.
+
+- `request`/`reply` entries use `instrument`, `holder`, `role` (`owner` or `contractor`), `act`, `evidence`,
+  `identity`, `recognized`, `start`, `until`, `open_end`, `revocations_complete` and `revocations`.
+  A grant anchor must mention the exact ID, holder, reviewed act, and supplied date bounds in their roles.
+  Every revocation supplies `instrument`, `holder`, `act`, `at` and `evidence` for that same path. A possible
+  link that cannot be checked leaves the path/history open, not a finding of revocation or of no revocation.
+  D2 also checks the role against the named representative and mailbox in 1.1–1.2. These text checks do not
+  authenticate any email or prove a document legally effective.
+- `minutes` entries use `record`, `same`, `final`, `evidence` and `signatures`. Each signature carries its own
+  `record`, `role`, `signer`, `authority` judgment and `evidence`, and is checked against the record ID and the
+  named representative. The reviewer still verifies that the signature is authentic and the signer had
+  authority at signing. Do not combine signatures from different records. `minutesComplete` is a reviewed
+  closure judgment entered in `facts`; do not set it true after an incomplete search. Closure does not turn
+  an unlinked record/signature into negative evidence.
+- D2 adds `projects`: entries contain `evidence` for the project reference in the selected subject passage.
+  The supported explicit form `xưởng số N` must be unambiguous in that block. D2 clause 1.4 limits this
+  evaluation to Nhà xưởng số 2. D2 uses clauses 2.1–2.2 for form; it has no D1 300-million gate, and its profile
+  refuses those D1-only facts. Omitting project evidence leaves the scope open. Entries in `facts`, including
+  whether the two forms refer to the same terms, are still reviewed judgments, not automatic extraction.
+
+Only the pinned D1 and D2 profiles are supported. The structural matching is intentionally bounded to
+explicit anchors, not a general authority-instrument parser. The report lists unmatched links, K premises
+with references and the applicable contract clauses. No LLM, provider or registry is used.

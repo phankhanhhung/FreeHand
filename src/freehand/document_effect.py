@@ -1,4 +1,4 @@
-"""Phase 8.4: review and prove one agreement under the pinned D1 contract profile."""
+"""Phase 8.4: review and prove one agreement under a pinned contract profile."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -50,6 +50,8 @@ def revocation(event, start, at):
     # The reviewer cites the specific grant/revocation relationship; a pre-grant notice cannot resolve it.
     if start is not None and at is not None and before(at, start) is True:
         return None
+    if event and at and at[0] != at[1] and event[0].date() == at[0].date():
+        return None
     if (after := on_or_after(event, at)) is False:
         return True
     if after is True and on_or_after(at, start) is True:
@@ -83,8 +85,13 @@ class Evidence:
 
 
 class Model:
-    def __init__(self):
+    def __init__(self, *, action='unit_price', d2=False):
+        self.action, self.d2 = action, d2
+        self.structured = False
+        self.questions = QUESTIONS if not d2 else (*QUESTIONS[:4], 'projectScope', 'effective')
         self.types = {k: ('Int' if k == 'increaseVnd' else 'Bool') for k in (*FIELDS, *QUESTIONS)}
+        if d2:
+            self.types['projectScope'] = 'Bool'
         self.rules = []
         self.inputs = {}
         self.gaps = []
@@ -140,7 +147,7 @@ class Model:
             for key, value, trail in (
                 ('Identity', boolean(row, 'identity'), refs+[header_ref]),
                 ('Recognized', boolean(row, 'recognized'), refs),
-                ('Scope', 'unit_price' in scopes if scopes is not None else None, refs),
+                ('Scope', self.action in scopes if scopes is not None else None, refs),
                 ('Started', on_or_after(event, start), temporal_refs),
                 ('NotExpired', True if open_end is True else before(event, until), temporal_refs),
                 ('NotRevoked', clear, temporal_refs),
@@ -156,14 +163,21 @@ class Model:
             self.law(side.capitalize()+'NoPath', side+'Authority', False, f'p.{side}Complete = true')
 
     def report(self, exe):
-        self.gate('emailRoute', ('requestAuthority', 'replyAuthority', 'oppositeParties',
-                                 'emailTerms', 'emailChannel', 'replyAssent'))
-        self.gate('minutesRoute', ('minutesSame', 'minutesFinal', 'minutesA', 'minutesB'))
+        email = ('requestAuthority', 'replyAuthority', 'oppositeParties', 'emailTerms', 'emailChannel', 'replyAssent')
+        if self.structured:
+            email += ('emailOrder',)
+        self.gate('emailRoute', email)
+        if not self.structured:
+            self.gate('minutesRoute', ('minutesSame', 'minutesFinal', 'minutesA', 'minutesB'))
         self.gate('aFormWorks', ('emailRoute','minutesRoute'), 'or')
-        self.law('BelowOrAtLimit', 'directorGate', True, f'p.increaseVnd <= {THRESHOLD}')
-        for label, b in [('DirectorApproved', True), ('DirectorDidNotApprove', False)]:
-            self.law(label, 'directorGate', b, f'p.increaseVnd > {THRESHOLD} and p.directorEmail = {str(b).lower()}')
-        self.gate('effective', ('aFormWorks','directorGate'))
+        if self.d2:
+            self.gate('effective', ('aFormWorks', 'projectScope'))
+        else:
+            self.law('BelowOrAtLimit', 'directorGate', True, f'p.increaseVnd <= {THRESHOLD}')
+            for label, b in [('DirectorApproved', True), ('DirectorDidNotApprove', False)]:
+                self.law(label, 'directorGate', b,
+                         f'p.increaseVnd > {THRESHOLD} and p.directorEmail = {str(b).lower()}')
+            self.gate('effective', ('aFormWorks','directorGate'))
         bad = {k: v for k, v in self.inputs.items() if len({r['value'] for r in v}) > 1}
         if bad:
             return dict(status='inconsistent', conflicts=bad, results={})
@@ -176,7 +190,7 @@ class Model:
         for i, (key, items) in enumerate(sorted(self.inputs.items()), 1):
             lines.append(f"  given p.{key} = {str(items[0]['value']).lower()}")
             trail[f'effectiveness/Review/g{i}'] = dict(input=key, observations=items)
-        lines += ['  ask p.'+q for q in QUESTIONS]
+        lines += ['  ask p.'+q for q in self.questions]
         text = '\n'.join(lines)+'\n'
         with tempfile.TemporaryDirectory() as root:
             cwd = Path(root)
@@ -191,7 +205,7 @@ class Model:
             if r.get('scenario') != 'effectiveness/Review' or r.get('target') in results:
                 raise ValueError('Unexpected kf result')
             results[r['target']] = r
-        if results.keys() != {'p.'+q for q in QUESTIONS}:
+        if results.keys() != {'p.'+q for q in self.questions}:
             raise ValueError('kf did not return all expected findings')
         last = results['p.effective']
         v = last.get('value', {}) or {}
@@ -215,8 +229,11 @@ def read_ir(file, path, doc, namespace):
 def execute(args):
     letters = read_ir(args.file, args.ir, args.doc, args.namespace)
     rules = read_ir(args.rules, args.rules_ir, args.rules_doc, args.namespace)
-    if rules['sha256'] != D1:
-        raise ValueError('This reviewed policy profile covers only the pinned D1 contract')
+    from freehand import document_effect_review
+
+    scope = args.profile
+    if rules['sha256'] != (document_effect_review.D2 if scope == 'd2' else D1):
+        raise ValueError('This reviewed policy profile covers only the pinned '+scope.split('-')[0].upper()+' contract')
     extra = (args.support, args.support_ir, args.support_doc)
     irs = [letters, rules]
     if any(extra):
@@ -225,6 +242,10 @@ def execute(args):
         irs.append(read_ir(*extra, args.namespace))
     if len({ir['doc'] for ir in irs}) != len(irs):
         raise ValueError('Expected distinct document IDs')
+    if scope != 'd1':
+        return document_effect_review.execute(args, letters, rules, irs)
+    if args.request_line or args.act != 'unit_price':
+        raise ValueError('Explicit request or another action needs a structured profile')
     selected = document_ir.locate(letters, args.line)['block']
     rows = document_focus.pair(document_audit.audit(letters, rules, selected))
     policy = {b['label']: dict(doc=rules['doc'], block=b['id'], quote=b['text'], spans=b['spans'])
@@ -285,10 +306,13 @@ def run(args):
 
 
 def register(actions):
-    p = actions.add_parser('effect', help='assess authority and agreement form under the pinned D1 contract')
+    p = actions.add_parser('effect', help='assess authority and agreement form under a pinned contract')
     p.set_defaults(func=run)
     p.add_argument('file', type=Path)
     p.add_argument('--namespace', default='default')
+    p.add_argument('--profile', choices=('d1', 'd1-strict', 'd2'), default='d1')
+    p.add_argument('--request-line', help='explicit request block for a separately reviewed email pair')
+    p.add_argument('--act', choices=('unit_price','quantity'), default='unit_price')
     for field in ('doc','rules-doc','line'):
         p.add_argument('--'+field, required=True)
     for field in ('ir','rules','rules-ir'):
