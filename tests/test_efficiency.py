@@ -197,3 +197,26 @@ def test_offline_comparison_rejects_regressions_unknown_usage_and_duplicate_runs
     row['candidate']['session'] = a.name
     with pytest.raises(ValueError, match='distinct'):
         efficiency.compare([row])
+
+
+def test_chat_usage_tracks_document_hits_and_partial_records(tmp_path, monkeypatch):
+    from freehand.chat_usage import ChatUsage
+
+    monkeypatch.setenv('FREEHAND_SESSION', str(tmp_path))
+    (tmp_path / 'log').mkdir()
+    source = tmp_path / 'example.txt'
+    source.write_text('test chat usage')
+    meter = ChatUsage(tmp_path)
+    for _ in range(2):
+        assert cli.main(['artifact', str(source)]) == 0
+    assert meter.snapshot()['hits'] == meter.snapshot()['builds'] == 1
+    journal = tmp_path / 'log' / 'journal.jsonl'
+    journal.write_text('{"kind":"model_call","input_tokens":42}')
+    assert meter.snapshot()['calls'] == 0
+    with journal.open('a') as stream:
+        stream.write('\n')
+    assert meter.snapshot()['last']['input_tokens'] == 42
+    assert ChatUsage(tmp_path).snapshot() == meter.snapshot()
+    with journal.open('a') as stream:
+        stream.write('{"kind":"model_call"}\n')
+    assert meter.snapshot()['missing'] == 1 and meter.snapshot()['last'] is None

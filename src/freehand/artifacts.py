@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import os
 import sqlite3
 import sys
 import unicodedata
@@ -149,5 +150,11 @@ def run(args: argparse.Namespace) -> int:
     except (ValueError, OSError, sqlite3.Error) as exc:
         print(f'artifact: {exc}', file=sys.stderr)
         return 1
+    # A branch may inherit the log directory. Only count accesses made in this session.
+    if directory := os.environ.get('FREEHAND_SESSION'):
+        root = Path(directory)
+        with contextlib.suppress(OSError):
+            with (root / 'log' / f'artifacts-{root.name}.bin').open('ab') as log:
+                log.write(b'H' if result['cache'] == 'hit' else b'B')
     print(json.dumps(result, ensure_ascii=False))
     return 0

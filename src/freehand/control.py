@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import attachments, efficiency, export, hooks, inputs, session, ui
+from freehand.chat_usage import ChatUsage
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -198,6 +199,7 @@ said_item = ui.said_item
 class Controller:
     def __init__(self, session_dir: Path, cwd: Path) -> None:
         self.dir, self.cwd = session_dir, cwd
+        self.usage = ChatUsage(session_dir)
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
@@ -312,6 +314,7 @@ class Controller:
                 "account": self.account(), "service": ui.service_text(cfg, str(m.get("auth") or "")),
                 "context_tokens": m.get("last_context_tokens") or 0, "context_window": cfg.get("context_window"),
                 "context_share": ui.context_share(self.agent), "cost": ui.cost_text(self.agent, long=False),
+                "usage": self.usage.snapshot(),
                 "model_calls": m.get("model_calls", 0),
                 "since": self.asked_at if self.busy else self.elsewhere_since if self.elsewhere else None,
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
@@ -427,7 +430,7 @@ class Controller:
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
             self._said, self._said_at = "", len(self.agent.items)
-            self.emit({"type": "model_call", "turn": data.get("turn")})
+            self.emit({"type": "model_call", "turn": data.get("turn"), "usage": self.usage.snapshot()})
         elif kind == "stream":
             if self.retry:
                 self.emit({"type": "retry_end"})
@@ -441,7 +444,8 @@ class Controller:
                 self.emit({"type": "block_end"})
         elif kind == "tool_start":
             self._turn_tools += 1
-            self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
+            self.emit({"type": "tool_start", "name": data["name"], "args": data["args"],
+                       "usage": self.usage.snapshot()})
             if data["name"] == "bash":
                 self.follow_output()
         elif kind == "tool_end":

@@ -18,11 +18,13 @@ def test_branch_picker_and_local_budget_in_context(tmp_path, page, monkeypatch):
     try:
         e2e.send(page, 'Start here')
         page.wait_for(f"{e2e.IDLE} && Boolean(document.querySelector('.foot button[title=\"Branch in new chat\"]'))")
+        page.wait_for("document.querySelector('#chat-usage').innerText.includes('90.0%')")
         parent = page.eval('view.session')
         page.eval("document.querySelector('.foot button[title=\"Branch in new chat\"]').click()")
         page.wait_for("Boolean(document.querySelector('.pop.models button[title=\"model-B\"]'))")
         child = page.eval('view.session')
         assert parent != child
+        assert page.eval('view.state.usage.calls') == 0
         page.eval("document.querySelector('.pop.models button[title=\"model-B\"]').click()")
         page.wait_for("view.state.model === 'model-B'")
         assert session.read_settings()['model'] == hub.controller(parent).state()['model'] == 'model-A'
@@ -38,6 +40,10 @@ def test_branch_picker_and_local_budget_in_context(tmp_path, page, monkeypatch):
         page.eval('closeDrawer(); input.focus()')
         e2e.send(page, 'Other approach')
         page.wait_for(f"{e2e.IDLE} && document.body.innerText.includes('second')")
+        page.wait_for('view.state.usage.calls === 2')
+        assert page.eval('view.state.usage.total.input_tokens') == 2003
+        assert page.eval('view.state.usage.last.input_tokens') == 1002
+        assert page.eval('view.state.usage.total.cached_tokens') == 1800
         assert model.requests[1]['model'] == 'model-B'
         assert 'output saved:' in json.dumps(model.requests[2]['input'])
         assert not page.exceptions

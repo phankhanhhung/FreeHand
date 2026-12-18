@@ -1707,6 +1707,7 @@ function show(ev) {
   if (view.retry && CALL_THROUGH.has(ev.type)) { view.retry = null; drawRetry(); }
   showEvent(ev);
   const busy = atWork(view.state);
+  if (ev.usage && view.state) { view.state.usage = ev.usage; drawUsage(ev.usage); }
   if ((ev.type === "user" || ev.type === "model_call") && (busy || ev.type === "model_call")) ensureLive();
   if (FOLDS_LIVE.has(ev.type) && busy) foldLive();
 }
@@ -2670,7 +2671,30 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
+function drawUsage(u) {
+  const box = $("chat-usage");
+  box.hidden = !u;
+  if (!u) return;
+  const fmt = (n) => n.toLocaleString("vi-VN");
+  const pct = (n, d) => d ? `${(100 * n / d).toFixed(1)}%` : "—";
+  const sum = (r) => fmt(r.input_tokens + r.output_tokens);
+  box.querySelector("summary span").textContent = `${sum(u.total)} · ${fmt(u.calls)} lần gọi` +
+    (u.missing ? ` · thiếu ${u.missing}` : "");
+  const body = box.querySelector(".usage-body");
+  body.replaceChildren();
+  for (const label of ["", "Tổng", "Vào", "Ra", "Cache đọc", "% đầu vào"]) body.append(el("small", "", label));
+  for (const [name, r] of [["Cả phiên", u.total], ["Gọi cuối", u.last]]) {
+    body.append(el("strong", "", name));
+    const values = r ? [sum(r), fmt(r.input_tokens), fmt(r.output_tokens), fmt(r.cached_tokens),
+      pct(r.cached_tokens, r.input_tokens)] : Array(5).fill("—");
+    for (const value of values) body.append(el("span", "", value));
+  }
+  const reads = u.hits + u.builds;
+  body.append(el("small", "doc-cache", `Cache tài liệu · ${u.hits}/${reads} lượt dùng lại · ${pct(u.hits, reads)}`));
+}
+
 function setState(state) {
+  drawUsage(state?.usage);
   view.state = state;
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
