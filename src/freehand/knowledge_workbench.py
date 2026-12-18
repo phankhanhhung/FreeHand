@@ -63,8 +63,8 @@ class Workbench:
             db.row_factory = sqlite3.Row
             db.execute('PRAGMA foreign_keys=ON')
             db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
-            if knowledge_store.schema_version(db) != 2:
-                raise ValueError('Workbench requires a v2 knowledge registry')
+            if knowledge_store.schema_version(db) not in (2, knowledge_store.VERSION):
+                raise ValueError('Workbench requires a v2 or v3 knowledge registry')
             knowledge_store.bind(db, self.namespace)
             yield db
 

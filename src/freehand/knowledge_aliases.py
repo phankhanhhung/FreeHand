@@ -7,191 +7,21 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from collections.abc import Iterable
 import hashlib
+import json
 import re
 import sqlite3
-import unicodedata
 from pathlib import Path
 
-from freehand import artifacts
+from freehand import artifacts, knowledge_identity as identity
+from freehand.entity_resolution import (ADDRESS, BINDING, CANDIDATES, CONTEXT, DENIAL, ROLE, Analysis, Citation,
+                                       Observation, valid_alias)
 from freehand.knowledge_store import event
-
-PARENS = re.compile(r'\(([^()\r\n]{2,100})\)')
-SHORT = re.compile(r'[A-ZĐÀ-Ỹ][\w.\-]{1,16}')
-MARKER = re.compile(r'(?i)^(?:sau đây (?:được )?gọi (?:tắt )?là|gọi tắt là|viết tắt(?: là)?|'
-                    r'gọi là|còn gọi là|tên cũ|aka|also known as|formerly|abbreviated as)\s*:?\s+')
-PARTY_ROLE = re.compile(r'(?:bên (?:[a-z0-9]|mua|bán|giao thầu|nhận thầu)|nhà thầu|chủ đầu tư|ban)', re.I)
-PARTY_END = re.compile(r'[.;]\s+|,\s+(?=theo hợp đồng\b|do [^,;.]{1,70} thuê\b)', re.IGNORECASE)
-EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w{2,}(?!\w)')
-TOKEN = re.compile(r'\w+')
-# A correction or denial is not a positive alias. Do not infer even spelling variants on that line.
-WITHHELD = re.compile(r'\b(?:đính chính|ghi sai|sai sót|thu hồi|rút lại|hủy bỏ|huỷ bỏ|không (?:nên|phải|còn|được)|'
-                      r'không (?:gọi|dùng|sử dụng|viết tắt)|trong ngoặc (?:là|chỉ) mã|chưa phải|nhầm lẫn|'
-                      r'ví dụ|dự thảo|not (?:called|known)|revoked)\b', re.I)
-RESERVED = {'USD', 'VND', 'VNĐ', 'EUR', 'JPY', 'GBP', 'CNY', 'ISO', 'IEC', 'TCVN', 'QCVN', 'VAT', 'GTGT'}
-TERM = re.compile(r'\bthuật ngữ\s+[“"]([^”"]{2,100})[”"]\s+(?:được )?dùng để chỉ\s+([^;]{2,200})$', re.I)
-NAMED = re.compile(r'^([^:;()]{2,200}?) được gọi (?:tắt )?là (?:[“"]([^”"]{2,80})[”"]|([\w.-]{2,16}?))'
-                   r'(?: trong (?:văn bản|hợp đồng) này)?\.?$', re.I)
-INVERTED = re.compile(r'^Trong (?:hợp đồng|văn bản) này,\s*[“"]([^”"]{2,80})[”"] là ([^;()]{2,200})$', re.I)
-CODE_CONTEXT = re.compile(r'^(?:[—–-]\s*)?(?:số hợp đồng|mã (?:hệ thống|hợp đồng|hồ sơ|vật tư))\b', re.I)
-LAYOUT = re.compile(r'\([^()]{2,100}\)\s*[:–—-]$')
-
-
-def simplified(s: str) -> str:
-    s = unicodedata.normalize('NFD', s.casefold().replace('đ', 'd'))
-    return ''.join(c for c in s if not unicodedata.combining(c))
-
-
-def endings(s: str):
-    """Try whole trailing names, never arbitrary substrings inside another word."""
-    tail = s[-200:].strip().rstrip('—–-,: ').rstrip()
-    for m in TOKEN.finditer(tail):
-        yield artifacts.normalized(tail[m.start():])
-
-
-def explicit(line: str):
-    if WITHHELD.search(line):
-        return
-    if reverse := INVERTED.fullmatch(line):
-        yield artifacts.normalized(reverse[2].strip(' .')), reverse[1].strip(), 'definition'
-    # Match the whole legal name; a branch of a known company is not the company itself.
-    if named := NAMED.fullmatch(line):
-        if named[2] or (named[3].isupper() and SHORT.fullmatch(named[3])):
-            yield artifacts.normalized(named[1]), (named[2] or named[3]).strip(), 'definition'
-    if term := TERM.search(line):
-        yield artifacts.normalized(term[2].strip(' .')), term[1].strip(), 'definition'
-    left, _, tail = line.rpartition(',')
-    if left and (intro := MARKER.match(tail.lstrip())):
-        alias = tail.lstrip()[intro.end():].strip(' “”."')
-        if (PARTY_ROLE.fullmatch(alias) or SHORT.fullmatch(alias) or
-                re.fullmatch(r'(?:bên|đơn vị|nhà) [\w -]{1,50}', alias, re.I)):
-            if not re.search(r'\b(?:và|hoặc|trong|sẽ|có|phải)\b|\d', alias, re.I):
-                for anchor in endings(left):
-                    yield anchor, alias, 'definition'
-    for match in PARENS.finditer(line):
-        raw = match[1].strip()
-        alias = MARKER.sub('', raw).strip(' \t“”"\'')
-        left = line[max(0, match.start() - 240):match.start()]
-        right = line[match.end():match.end() + 256].lstrip()
-        if raw == alias and CODE_CONTEXT.match(right):
-            continue
-        # Mixed-case roles are meaningful at an explicit party boundary, not in arbitrary parentheses.
-        boundary = right.startswith((':', '–', '—', '- '))
-        party_role = PARTY_ROLE.fullmatch(alias) and (boundary or ':' in left)
-        if not (raw != alias or party_role or (alias.isupper() and SHORT.fullmatch(alias))):
-            continue
-        if boundary:
-            # 'Bên giao thầu (CĐT): Công ty ...' names the party on the right.
-            # A trailing contract qualifier is not part of the party name. Keep ordinary commas in names.
-            party = PARTY_END.split(right[1:], maxsplit=1)[0]
-            yield artifacts.normalized(party.strip(' .;')), alias, 'role'
-        for anchor in endings(left):
-            yield anchor, alias, 'definition'
-    for match in EMAIL.finditer(line):
-        left = line[max(0, match.start() - 240):match.start()].rstrip()
-        if left.endswith('<'):
-            label = re.split(r'[:,;>]', left[:-1])[-1].strip(' "')
-            if 2 <= len(label.split()) <= 8:
-                yield artifacts.normalized(match[0]), label, 'display-name'
-            for anchor in endings(left[:-1]):
-                yield anchor, match[0], 'contact'
-        elif left.endswith(('—', '–', '-')):
-            # Do not attach the final address on a list to an earlier recipient.
-            for anchor in endings(left.rsplit(';', 1)[-1].split(',')[0]):
-                yield anchor, match[0], 'contact'
-
-
-def spelling_key(s: str) -> str:
-    s = simplified(s)
-    s = re.sub(r'\bco phan\b', 'cp', s)
-    return re.sub(r'\btrach nhiem huu han\b', 'tnhh', s)
-
-
-def one_typo(a: str, b: str) -> bool:
-    """Conservative one-character comparison, never change digits or word boundaries."""
-    if len(a) < len(b):
-        a, b = b, a
-    if len(b) < 12 or len(a) - len(b) > 1 or len(a.split()) != len(b.split()):
-        return False
-    if any(not (c.isalpha() or c == ' ') for c in a + b):
-        return False
-    i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), len(b))
-    if len(a) == len(b):
-        return a != b and a[i + 1:] == b[i + 1:]
-    return a[i + 1:] == b[i:]
-
-
-def evidence_lines(body: str):
-    pos, previous = 0, None
-    for raw in body.splitlines(keepends=True):
-        start, pos = pos, pos + len(raw)
-        line = unicodedata.normalize('NFC', raw.strip())
-        # Wrap only a role header and one adjacent name, never cross a page, paragraph or field boundary.
-        if previous and 0 < len(line) <= 240 and not any(c in line for c in ':()<>|'):
-            offset, head, first = previous
-            yield offset, head + ' ' + line, first + raw, True
-        previous = (start, line, raw) if len(line) <= 240 and LAYOUT.search(line) else None
-        if line:
-            yield start, line, raw, False
 
 
 def scan(index: sqlite3.Connection, names: dict):
-    starts = defaultdict(set)
-    initials = defaultdict(set)
-    neighbors = defaultdict(set)
-    for name in names:
-        words = name.split()
-        if 2 <= len(words) <= 12 and all(w.isalpha() for w in words):
-            starts[simplified(words[0])].add(spelling_key(name))
-            if len(words) >= 3:
-                neighbors[(simplified(words[0]), len(words), len(spelling_key(name)))].add(name)
-                initials[''.join(w[0] for w in words).upper()].add(name)
-    by_key = defaultdict(set)
-    for name in names:
-        by_key[spelling_key(name)].add(name)
-    for page, body in index.execute('SELECT page,text FROM pages ORDER BY page'):
-        for start, line, raw, wrapped in evidence_lines(body):
-            if line.startswith('>') or WITHHELD.search(line):
-                continue
-            # Bound the cost of pathological single-line sources. Long lines still support explicit definitions.
-            hits = set(explicit(line))
-            if not wrapped and len(line) <= 4096:
-                tokens = list(TOKEN.finditer(line))
-                for i, token in enumerate(tokens):
-                    for name in initials.get(token[0], ()):
-                        hits.add((name, token[0], 'initials'))
-                    first = simplified(token[0])
-                    possible = starts.get(first)
-                    if possible:
-                        for end in tokens[i + 1:i + 15]:
-                            phrase = artifacts.normalized(line[token.start():end.end()])
-                            key = spelling_key(phrase)
-                            if token[0][0].isupper() and len(key) >= 12:
-                                for size in (len(key) - 1, len(key), len(key) + 1):
-                                    for name in neighbors.get((first, len(phrase.split()), size), ()):
-                                        if one_typo(spelling_key(name), key):
-                                            hits.add((name, line[token.start():end.end()], 'one-typo'))
-                            if key in possible:
-                                for name in by_key[key]:
-                                    if name != phrase:
-                                        hits.add((name, line[token.start():end.end()], 'spelling'))
-            for anchor, alias, rule in sorted(hits):
-                if (wrapped and rule != 'role') or alias.upper() in RESERVED:
-                    continue
-                if not (2 <= len(alias) <= 120 and alias.isprintable() and not alias.startswith('@')):
-                    continue
-                if not any(ch.isalpha() for ch in alias):
-                    continue
-                owners = names.get(anchor, ())
-                if len(owners) != 1:
-                    continue
-                key, = owners
-                if key in names.get(artifacts.normalized(alias), ()):
-                    continue
-                at = max(line.find(alias), 0)
-                excerpt = line[max(0, at - 140):at + len(alias) + 140]
-                yield key, alias, (page, start, rule, excerpt, hashlib.sha256(raw.encode()).hexdigest())
+    # Benchmark API: evaluate the whole source before exposing even the first candidate.
+    yield from Analysis(index, names).candidates()
 
 
 def latest(db: sqlite3.Connection, doc: str) -> sqlite3.Row:
@@ -206,37 +36,189 @@ def verify(digest: str, row: sqlite3.Row) -> None:
         raise ValueError('Source changed: review the document revision before alias discovery or approval')
 
 
-def discover(db: sqlite3.Connection, args: argparse.Namespace) -> dict:
-    doc = latest(db, args.doc)
+def manifest_names(db):
     names = defaultdict(set)
-    for key, name in db.execute("SELECT id,folded FROM main.names WHERE namespace=scope() AND kind='entity'"):
-        names[name].add(key)
-    with artifacts.open_index(Path(doc['path'])) as (index, digest, _):
-        verify(digest, doc)
-        return enqueue(db, doc, scan(index, names))
+    for owner, name in db.execute("SELECT id,folded FROM names WHERE kind='entity'"):
+        names[name].add(owner)
+    return names
 
 
-def manual(db: sqlite3.Connection, args: argparse.Namespace, key: str) -> dict:
+def source_conflicts(db, index, doc=None) -> set[str]:
+    """Check the actual bytes before binding by spelling, even if discover has never been run.
+
+    The scan can only veto a binding. Do not seed extraction with local decisions, write evidence or use a
+    rejected rival from a different revision. Explicit @id references do not use spelling resolution.
+    """
+    names = manifest_names(db)
+    if not names:
+        return set()
+    source = Analysis(index, names)
+    rejected = set()
+    if doc is not None:
+        for owner, alias in db.execute('SELECT id,folded FROM local_names WHERE doc=?', (doc,)):
+            names[alias].add(owner)
+        rows = db.execute("""SELECT entity,folded FROM proposals JOIN current_docs USING(doc,revision)
+                             WHERE namespace=scope() AND doc=? AND status='rejected'""", (doc,))
+        rejected = {tuple(row) for row in rows}
+    conflicts = source.withdrawn.intersection(names)
+    for alias in source.denied.keys() & names.keys():
+        if any(names[alias].intersection(names.get(n, ())) for n in source.denied[alias]):
+            conflicts.add(alias)
+    for alias in source.by_alias.keys() & names.keys():
+        for row in source.by_alias[alias]:
+            if row.relation not in BINDING or (row.entity, alias) in rejected:
+                continue
+            if row.entity not in names[alias] or 'disputed' in row.issues:
+                conflicts.add(alias)
+    return conflicts
+
+
+def check_reference(name: str, conflicts: set[str]) -> None:
+    if not name.strip().startswith('@') and artifacts.normalized(name) in conflicts:
+        raise ValueError(f'Ambiguous entity {name!r} in source; check the declaration or use an explicit @id')
+
+
+def discover(db: sqlite3.Connection, args: argparse.Namespace, key: str | None = None) -> dict:
+    identity.require_profiles(db)
     doc = latest(db, args.doc)
-    if (not args.alias.strip() or not args.alias.isprintable() or args.alias.strip().startswith('@')
-            or not args.quote.strip() or not args.quote.isprintable() or not args.reason.strip()
-            or not args.actor.strip()):
-        raise ValueError('Provide a plain alias, exact single-line quotation, actor and reason')
+    names = manifest_names(db)
     with artifacts.open_index(Path(doc['path'])) as (index, digest, _):
         verify(digest, doc)
-        source = index.execute('SELECT text FROM pages WHERE page=?', (args.page,)).fetchone()
-        if not source or args.quote not in source[0] or args.alias.strip() not in args.quote:
-            raise ValueError('Expected the exact alias in a quote on the specified page')
-        evidence = (args.page, source[0].index(args.quote), 'manual', args.quote,
-                    hashlib.sha256(args.quote.encode()).hexdigest())
-        return enqueue(db, doc, [(key, args.alias.strip(), evidence)], actor=args.actor, reason=args.reason)
+        proof = {}
+        if path := getattr(args, 'ir', None):
+            from freehand import document_ir
+            source = document_ir.identity(doc['doc'], args.namespace, digest)
+            ir = document_ir.validate(index, source, path)
+            proof = dict(ir_sha256=document_ir.fingerprint(ir), extractor=ir['extractor'])
+            del ir
+        if key is None:
+            analysis = Analysis(index, names)
+        else:
+            analysis = manual(db, index, args, key, names)
+    return enqueue(db, doc, analysis, args, key, proof)
 
 
-def enqueue(db: sqlite3.Connection, doc: sqlite3.Row, candidates: Iterable,
-            *, actor: str | None = None, reason: str | None = None) -> dict:
-    added, mentions = 0, 0
+def manual(db, index, args, key, names):
+    alias = args.alias.strip()
+    if (not valid_alias(alias) or not args.alias.isprintable() or not args.quote.strip()
+            or not args.quote.isprintable() or not args.reason.strip() or not args.actor.strip()):
+        raise ValueError('Provide a plain alias, exact single-line quotation, actor and reason')
+    source = index.execute('SELECT text FROM pages WHERE page=?', (args.page,)).fetchone()
+    literal = re.search(r'(?<!\w)' + re.escape(alias) + r'(?!\w)', args.quote)
+    if not source or args.quote not in source[0] or not literal:
+        raise ValueError('Expected the exact alias in a quote on the specified page')
+    start = source[0].index(args.quote)
+    line = len(source[0][:start+1].splitlines())
+    analysis = Analysis(index, names, quote_at=(args.page, line))
+    full = source[0][source[0].rfind('\n', 0, start)+1:].split('\n', 1)[0].strip()
+    subject, = db.execute("SELECT label FROM terms WHERE kind='entity' AND id=?", (key,)).fetchone()
+    folded = artifacts.normalized(alias)
+    issues = set(analysis.guards(subject, alias, [key], names))
+    matches = [r for r in analysis.by_alias.get(folded, ()) if key in r.owners]
+    if any(r.owners and key not in r.owners and r.source.page == args.page and r.source.line == line
+           for r in analysis.by_alias.get(folded, ())):
+        raise ValueError('Quote identifies another entity')
+    if any(r.owners and key not in r.owners and r.relation in BINDING for r in analysis.by_alias.get(folded, ())):
+        issues.add('competing_entity')
+    issues.update(issue for row in matches for issue in row.issues)
+    relations = {r.relation for r in matches}
+    if any(r.relation not in CANDIDATES and ((key in r.owners and artifacts.normalized(r.target) == folded)
+           or (key in r.targets and artifacts.normalized(r.subject) == folded)) for r in analysis.rows):
+        issues.add('non_identity_relation')
+    if issues:
+        raise ValueError('Cannot propose in this context: ' + ', '.join(sorted(issues)))
+    if (not analysis.quote_allowed or CONTEXT.search(ADDRESS.sub('', full)) or DENIAL.search(full)
+            or source[0].count(args.quote) != 1):
+        raise ValueError('Use an unambiguous quotation outside denied, hypothetical, message or quoted context')
+    if len(relations) > 1:
+        raise ValueError('Conflicting relationship types')
+    relation = next(iter(relations), 'contact' if ADDRESS.fullmatch(alias) else
+                    'has_role' if ROLE.fullmatch(alias) else 'same_as')
+    cite = Citation(args.page, line, start, args.quote, hashlib.sha256(args.quote.encode()).hexdigest())
+    note = Observation(subject, alias, relation, 'manual', cite, (key,), tuple(sorted(names.get(folded, ()))))
+    analysis.rows.append(note)
+    analysis.by_alias[folded].append(note)
+    # Submitting one manual proposal does not consent to saving a whole mailbox or any other proposals.
+    analysis.rows = [note]
+    return analysis
+
+
+def encode(items):
+    return json.dumps(sorted(items), ensure_ascii=False, separators=(',', ':'))
+
+
+def record(db, doc, analysis):
+    """Save proposed edges, including counter-evidence with no safe entity ID. Never create a term here."""
+    added = 0
+    for row in analysis.rows:
+        c = row.source
+        result = db.execute('''INSERT INTO entity_evidence VALUES(scope(),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT DO UPDATE SET entity=excluded.entity,owners=excluded.owners,targets=excluded.targets,
+              issues=excluded.issues WHERE (entity,owners,targets,issues) IS NOT
+              (excluded.entity,excluded.owners,excluded.targets,excluded.issues)''',
+                            (doc['doc'], doc['revision'], c.page, c.line, c.start, c.message, row.subject, row.target,
+                             artifacts.normalized(row.subject), artifacts.normalized(row.target), row.relation,
+                             row.rule, c.excerpt, c.block_hash, row.entity, encode(row.owners), encode(row.targets),
+                             encode(row.issues)))
+        added += result.rowcount
+    return added
+
+
+def profile(db, doc, analysis, inserted):
+    changes = 0
+    # Preserve previously submitted, cited manual observations across scans of this exact same revision.
+    submitted = defaultdict(set)
+    for r in db.execute("SELECT entity,folded,relation FROM entity_evidence WHERE namespace=scope() "
+                        "AND doc=? AND revision=? AND rule='manual'", (doc['doc'], doc['revision'])):
+        submitted[r['entity'], r['folded']].add(r['relation'])
+    query = 'SELECT * FROM proposals WHERE namespace=scope() AND doc=? AND revision=?'
+    for p in db.execute(query, (doc['doc'], doc['revision'])):
+        key, alias = p['entity'], p['folded']
+        old = db.execute('SELECT relation,binds_name,issues,fingerprint FROM alias_profiles WHERE proposal=?',
+                         (p['id'],)).fetchone()
+        if not old and p['status'] != 'pending':
+            continue
+        rows = analysis.by_alias.get(alias, ())
+        related = [r for r in rows if key in r.owners]
+        types = {r.relation for r in related} | submitted[key, alias]
+        issues = {issue for r in related for issue in r.issues}
+        if any(r.entity is None and key not in r.owners for r in rows):
+            issues.add('unknown_competitor')
+        if any(r.rule == 'field' and r.owners and key not in r.owners for r in rows):
+            issues.add('competing_entity')
+        if len(types) > 1:
+            issues.add('mixed_relations')
+        if not types:
+            # Do not promote old heuristics the current scan cannot reproduce.
+            issues.add('unverified_mention')
+        relation = next(iter(types)) if len(types) == 1 else 'unclassified'
+        mentions = list(db.execute('SELECT page,start,rule,block_hash FROM mentions WHERE proposal=? '
+                                   'ORDER BY page,start,rule', (p['id'],)))
+        fingerprint = hashlib.sha256(encode([tuple(m) for m in mentions]).encode()).hexdigest()
+        data = (relation, int(relation in BINDING), encode(issues), fingerprint)
+        if old and tuple(old) == data:
+            continue
+        if p['status'] != 'pending':
+            issues.add('changed_evidence')
+            data = (relation, data[1], encode(issues), fingerprint)
+            if old and tuple(old) == data:
+                continue
+        if p['id'] not in inserted:
+            db.execute('UPDATE proposals SET version=version+1 WHERE id=?', (p['id'],))
+        db.execute('INSERT OR REPLACE INTO alias_profiles VALUES(?,?,?,?,?)', (p['id'], *data))
+        changes += 1
+    return changes
+
+
+def enqueue(db, doc, analysis, args, author_key, proof):
+    changed = record(db, doc, analysis)
+    inserted = set()
+    mentions = 0
     samples = []
-    for key, alias, evidence in candidates:
+    for row in analysis.rows:
+        if not row.eligible:
+            continue
+        key, alias = row.entity, row.target
         folded = artifacts.normalized(alias)
         if blocked(db, key, folded):
             continue
@@ -244,17 +226,20 @@ def enqueue(db: sqlite3.Connection, doc: sqlite3.Row, candidates: Iterable,
                          'VALUES(scope(),?,?,?,?,?) ON CONFLICT DO NOTHING',
                          (key, alias, folded, doc['doc'], doc['revision']))
         if cur.rowcount:
-            added += 1
+            inserted.add(cur.lastrowid)
             if len(samples) < 20:
-                samples.append(dict(entity=key, alias=alias, page=evidence[0], rule=evidence[2]))
+                samples.append(dict(entity=key, alias=alias, page=row.source.page,
+                                    rule=row.rule, relation=row.relation))
         cur = db.execute('INSERT OR IGNORE INTO mentions SELECT id,?,?,?,?,? FROM proposals '
                          'WHERE namespace=scope() AND entity=? AND folded=? AND doc=? AND revision=?',
-                         (*evidence, key, folded, doc['doc'], doc['revision']))
+                         (*row.mention(), key, folded, doc['doc'], doc['revision']))
         mentions += cur.rowcount
-    details = dict(doc=doc['doc'], revision=doc['revision'], sha256=doc['sha256'], added=added, mentions=mentions)
-    if added or mentions:
-        if actor:
-            event(db, 'propose', dict(details, entity=key, alias=alias, reason=reason), actor)
+    profiles = profile(db, doc, analysis, inserted)
+    details = dict(doc=doc['doc'], revision=doc['revision'], sha256=doc['sha256'], added=len(inserted),
+                   mentions=mentions, changed_relationships=changed, changed_profiles=profiles, **proof)
+    if inserted or mentions or profiles or changed:
+        if author_key is not None:
+            event(db, 'propose', dict(details, entity=author_key, alias=args.alias, reason=args.reason), args.actor)
         else:
             event(db, 'discover', details)
     return dict(**details, samples=samples)
@@ -276,7 +261,7 @@ def mentions(db: sqlite3.Connection, args: argparse.Namespace) -> list[dict]:
 
 def proposals(db: sqlite3.Connection, args: argparse.Namespace) -> list[dict]:
     sql = '''SELECT p.*,t.label,d.sha256,c.revision AS current_revision
-             FROM proposals p JOIN terms t ON t.kind='entity' AND t.id=p.entity
+             FROM alias_state p JOIN terms t ON t.kind='entity' AND t.id=p.entity
              JOIN documents d USING(doc,revision) JOIN current_docs c USING(doc)
              WHERE p.namespace=scope()'''
     params = []
@@ -293,7 +278,7 @@ def proposals(db: sqlite3.Connection, args: argparse.Namespace) -> list[dict]:
     rows = []
     params.extend((args.limit + 1, args.offset))
     for r in db.execute(sql + ' ORDER BY p.id LIMIT ? OFFSET ?', params):
-        item = dict(r)
+        item = identity.describe(db, r)
         item['mention_count'] = db.execute('SELECT count(*) FROM mentions WHERE proposal=?', (r['id'],)).fetchone()[0]
         item['mentions'] = [dict(m) for m in db.execute('SELECT * FROM mentions WHERE proposal=? '
                                                         'ORDER BY page,start,rule LIMIT 5', (r['id'],))]
@@ -302,9 +287,12 @@ def proposals(db: sqlite3.Connection, args: argparse.Namespace) -> list[dict]:
 
 
 def review(db: sqlite3.Connection, args: argparse.Namespace) -> dict:
-    p = db.execute('SELECT * FROM proposals WHERE namespace=scope() AND id=?', (args.id,)).fetchone()
+    identity.require_profiles(db)
+    p = db.execute('SELECT p.*,c.revision AS current_revision FROM alias_state p JOIN current_docs c USING(doc) '
+                   'WHERE id=?', (args.id,)).fetchone()
     if not p or p['version'] != args.version:
         raise ValueError('Unknown proposal or stale version; read proposals again')
+    p = identity.describe(db, p)
     if (args.action == 'reopen') == (p['status'] == 'pending'):
         raise ValueError('Review pending proposals only; reopen an existing decision first')
     if not args.actor.strip() or not args.reason.strip():
@@ -316,11 +304,73 @@ def review(db: sqlite3.Connection, args: argparse.Namespace) -> dict:
         if args.action == 'accept':
             with artifacts.open_index(Path(doc['path'])) as (_, digest, _):
                 verify(digest, doc)
-            if db.execute("SELECT 1 FROM names WHERE kind='entity' AND folded=?", (p['folded'],)).fetchone():
+            if 'name_collision' in p['issues']:
                 raise ValueError('Alias belongs to another entity; resolve the collision explicitly')
+            if not p['can_accept']:
+                raise ValueError('Cannot accept: ' + ', '.join(p['issues']))
     status = {'accept': 'accepted', 'reject': 'rejected', 'reopen': 'pending'}[args.action]
     db.execute('UPDATE proposals SET status=?,version=version+1 WHERE namespace=scope() AND id=?', (status, args.id))
     result = dict(proposal=args.id, version=args.version + 1, entity=p['entity'], alias=p['alias'],
+                  relation=p['relation'], scope='document', binds_name=p['binds_name'],
                   doc=p['doc'], revision=p['revision'], previous=p['status'], status=status, reason=args.reason)
     event(db, 'review', result, args.actor)
+    return result
+
+
+def relationships(db, args):
+    if not identity.installed(db):
+        return []
+    sql = '''SELECT e.*,d.sha256,c.revision AS current_revision,p.id AS proposal,p.status AS decision,
+                    p.guards,p.binds_name,p.suppressed,p.collision,p.competing,p.homonym
+               FROM main.entity_evidence e JOIN documents d USING(doc,revision) JOIN current_docs c USING(doc)
+               LEFT JOIN alias_state p ON p.doc=e.doc AND p.revision=e.revision AND p.entity=e.entity
+               AND p.folded=e.folded AND p.relation=e.relation
+               WHERE e.namespace=scope()'''
+    params = []
+    if getattr(args, 'revision', None) is not None:
+        if not args.doc or args.revision < 1:
+            raise ValueError('Use --doc and a positive --revision to select one version')
+    elif not args.history:
+        sql += ' AND e.revision=c.revision'
+    for key in ('doc', 'relation', 'revision', 'message'):
+        if value := getattr(args, key, None):
+            sql += f' AND e.{key}=?'
+            params.append(value)
+    if args.entity:
+        if not args.entity.startswith('@') or len(args.entity) < 2:
+            raise ValueError('Use --entity @id to look for either endpoint')
+        sql += ''' AND (EXISTS (SELECT 1 FROM json_each(e.owners) WHERE value=?)
+                     OR EXISTS (SELECT 1 FROM json_each(e.targets) WHERE value=?))'''
+        params.extend([args.entity[1:]] * 2)
+    if args.name:
+        sql += ' AND (e.anchor=? OR e.folded=?)'
+        params.extend([artifacts.normalized(args.name)] * 2)
+    params.extend((args.limit+1, args.offset))
+    sql += ' ORDER BY e.doc,e.revision,e.page,e.start,e.rule,e.subject,e.target LIMIT ? OFFSET ?'
+    contacts = None
+    result = []
+    for row in db.execute(sql, params):
+        item = dict(row)
+        for k in ('owners', 'targets', 'issues'):
+            item[k] = json.loads(item[k])
+        item.update(stale=item['current_revision'] != item['revision'],
+                    scope='message' if item['message'] else 'document',
+                    status=item.pop('decision') or 'observed')
+        flags = identity.issues(item)
+        item['active_name'] = bool(item.pop('binds_name') and not flags and not item['stale']
+                                   and item['status'] == 'accepted')
+        if not item['stale'] and item['relation'] in ('contact', 'display_name'):
+            if contacts is None:
+                contacts = dict(db.execute('SELECT spelling,issue FROM contact_conflicts'))
+            flags.extend(contacts[s] for s in (item['anchor'], item['folded']) if s in contacts)
+        item['issues'] = sorted(set(item['issues'] + flags))
+        if item['relation'] in ('represents', 'authorized_by', 'employed_by') and not item['targets']:
+            # A mention of a role may point to the holder's clause. It does not identify or authorize the actor.
+            refs = db.execute("SELECT DISTINCT entity,page,line FROM entity_evidence WHERE namespace=scope() "
+                              "AND doc=? AND revision=? AND folded=? AND relation='has_role' AND issues='[]' "
+                              "AND entity IS NOT NULL ORDER BY page,line,entity LIMIT 6",
+                              (item['doc'], item['revision'], item['folded']))
+            item['role_hints'] = [dict(ref) for ref in refs]
+            item['issues'].append('unresolved_target')
+        result.append(item)
     return result

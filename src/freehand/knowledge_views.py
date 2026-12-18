@@ -9,9 +9,11 @@ import re
 from urllib.parse import urlencode
 
 from freehand import artifacts, knowledge_aliases as aliases, knowledge_alignment as alignment
+from freehand import knowledge_identity as identity
 
 NAV = {'/': 'Tổng quan', '/documents': 'Tài liệu', '/terms': 'Thực thể & khái niệm', '/evidence': 'Bằng chứng',
-       '/conflicts': 'Giá trị khác nhau', '/queue': 'Hàng đợi duyệt', '/impact': 'Ảnh hưởng', '/history': 'Nhật ký'}
+       '/relationships': 'Quan hệ', '/conflicts': 'Giá trị khác nhau',
+       '/queue': 'Hàng đợi duyệt', '/impact': 'Ảnh hưởng', '/history': 'Nhật ký'}
 ROUTES = {*NAV, '/item', '/source', '/proof'}
 LIMIT = 20
 
@@ -66,8 +68,10 @@ def paginate(path, args, result, cols, row):
 
 
 def source_link(r):
+    # A whole mail archive may be a single physical page; include a little context before its evidence.
+    focus = {'offset': r['start'] - 160} if 'start' in r.keys() and r['start'] > 160 else {}
     return link(f"{r['doc']} · v{r['revision']} · tr. {r['page']}", '/source', doc=r['doc'], revision=r['revision'],
-                page=r['page'], sha256=r['sha256'])
+                page=r['page'], sha256=r['sha256'], **focus)
 
 
 def documents(db, args, off):
@@ -84,13 +88,21 @@ def terms(db, args, off):
     name = args.get('q', '').strip()
     sql = '''SELECT t.* FROM terms t WHERE instr(t.id,?) OR EXISTS
              (SELECT 1 FROM names n WHERE n.kind=t.kind AND n.id=t.id AND instr(n.folded,?))
+             OR (t.kind='entity' AND EXISTS
+             (SELECT 1 FROM local_names a WHERE a.id=t.id AND instr(a.folded,?)))
              ORDER BY t.kind,t.id LIMIT ? OFFSET ?'''
-    rows = db.execute(sql, (name.lstrip('@'), artifacts.normalized(name), LIMIT+1, off)).fetchall()
+    q = artifacts.normalized(name)
+    rows = db.execute(sql, (name.lstrip('@'), q, q, LIMIT+1, off)).fetchall()
 
     def row(r):
         names = db.execute('SELECT spelling FROM names WHERE kind=? AND id=? ORDER BY folded', (r['kind'], r['id']))
+        labels = [h(n[0]) for n in names]
+        if r['kind'] == 'entity':
+            for a in db.execute('SELECT * FROM local_names WHERE id=? ORDER BY doc,folded', (r['id'],)):
+                caption = f"{a['spelling']} · {a['doc']} v{a['revision']}"
+                labels.append(link(caption, '/item', kind='alias', id=a['proposal']))
         return (h(r['kind']), link('@' + r['id'], '/evidence', **{r['kind']: r['id']}),
-                '<br>'.join(h(n[0]) for n in names), h(r['k_type']) + ('.' + h(r['property']) if r['property'] else ''))
+                '<br>'.join(labels), h(r['k_type']) + ('.' + h(r['property']) if r['property'] else ''))
 
     return (f'<form><label>Tên, bí danh hoặc ID <input name="q" value="{h(name)}"></label> <button>Tìm</button>'
             '</form>' + paginate('/terms', args, rows, ['Loại', 'ID / bằng chứng', 'Tên đã biết', 'K'], row))
@@ -153,6 +165,38 @@ def source(db, args, off):
             f'<button>Mở</button></form><pre>{h(view) or "(Trang không có văn bản trích xuất.)"}</pre>{more}')
 
 
+def relationships(db, args, off):
+    fields = {'doc': 'Tài liệu', 'name': 'Tên', 'relation': 'Quan hệ', 'entity': 'Mã @id', 'message': 'Số thư'}
+    query = {key: args.get(key, '') for key in fields}
+    revision = number(args['revision']) if args.get('revision') else None
+    rows = aliases.relationships(db, Namespace(**query, history=bool(revision), revision=revision, offset=off,
+                                               limit=LIMIT))
+    form = '<form>' + ' '.join(f'<label>{label} <input name="{key}" value="{h(query[key])}"></label>'
+                              for key, label in fields.items()) + ' <button>Lọc bản hiện hành</button></form>'
+    if revision:
+        form += f'<p>Đang xem bản {revision}.</p>'
+
+    def row(r):
+        evidence = source_link(r) + ' · dòng ' + h(r['line'])
+        if r['message']:
+            evidence += ' · thư ' + h(r['message'])
+        desc = h(r['subject'] or '—') + ' → ' + h(r['target'])
+        status = h(r['status'])
+        if r['proposal']:
+            status = link(r['status'], '/item', kind='alias', id=r['proposal'])
+        if r['stale']:
+            status += ' · đã cũ'
+        elif r['active_name']:
+            status += ' · tên cục bộ đang dùng'
+        for hint in r.get('role_hints', []):
+            desc += '<br>Gợi ý: ' + link(f"@{hint['entity']} · dòng {hint['line']}", '/relationships',
+                                        name=r['target'], doc=r['doc'], revision=r['revision'], relation='has_role')
+        return (evidence, desc, h(r['relation']), status + '<br>' + h(', '.join(r['issues'])), h(r['excerpt']))
+
+    return (form + '<p>Quan sát từ tài liệu, không tự xác nhận danh tính hay quyền đại diện.</p>'
+            + paginate('/relationships', args, rows, ['Nguồn', 'Hai vế', 'Quan hệ', 'Trạng thái', 'Trích dẫn'], row))
+
+
 def queue(db, args, off):
     kind = args.get('kind', 'alignment')
     history = args.get('history') == '1'
@@ -195,16 +239,27 @@ def item(db, app, args, off):
             body += link('Xem mệnh đề K cho phép đổi tỷ lệ', '/proof', id=key)
         stale, decidable = r['stale'], r['relation'] != 'undetermined'
     elif kind == 'alias':
-        r = db.execute('SELECT p.*,t.label,c.revision AS latest FROM proposals p JOIN current_docs c USING(doc) '
-                       "JOIN terms t ON t.kind='entity' AND t.id=p.entity WHERE p.namespace=scope() AND p.id=?",
-                       (key,)).fetchone()
-        if r is None:
+        found = db.execute('SELECT p.*,t.label,c.revision AS current_revision FROM alias_state p '
+                           "JOIN current_docs c USING(doc) JOIN terms t ON t.kind='entity' AND t.id=p.entity "
+                           'WHERE p.id=?', (key,)).fetchone()
+        if found is None:
             raise ValueError('Không có bí danh trong namespace này.')
+        r = identity.describe(db, found)
         body = f'<h2>{h(r["alias"])} → {h(r["label"])} (@{h(r["entity"])})</h2>'
+        effect = ('Chỉ tra tên trong đúng phiên bản này.' if r['binds_name']
+                  else 'Chỉ ghi nhận quan hệ, không dùng làm tên tra cứu.')
+        body += f'<p>{h(r["relation"])} · {h(r["doc"])} v{r["revision"]}. {effect}</p>'
+        if r['issues']:
+            body += '<p>Chưa thể dùng: ' + h(', '.join(r['issues'])) + '.</p>'
+        body += link('Xem các quan hệ cùng tên', '/relationships', name=r['alias'], doc=r['doc'],
+                     revision=r['revision'])
+        body += ' · ' + link('Tra tên trong các tài liệu hiện hành', '/relationships', name=r['alias'])
+        if r['relation'] in ('contact', 'display_name'):
+            body += ' · ' + link('Đối chiếu các địa chỉ', '/relationships', entity='@' + r['entity'])
         hits = aliases.mentions(db, Namespace(id=key, offset=off, limit=LIMIT))
         body += paginate('/item', args, hits, ['Nguồn', 'Cách nhận diện', 'Đoạn gốc'], lambda m: (
             source_link(m), h(m['rule']), h(m['excerpt'])))
-        stale, decidable = r['revision'] != r['latest'], True
+        stale, decidable = r['stale'], r['can_accept']
     else:
         raise ValueError('Loại đề xuất không hợp lệ.')
     body += f'<h2>Quyết định #{key}</h2><p>{h(r["status"])} · v{r["version"]}' + (' · đã cũ' if stale else '') + '</p>'
@@ -274,6 +329,7 @@ def render(db, app, path, args):
         body = paginate(path, args, rows, ['Thời gian (UTC)', 'Người ghi', 'Tác vụ', 'Chi tiết'], lambda r: (
             h(r['created_at']), h(r['actor']), h(r['operation']), code(json.loads(r['details']))))
     else:
-        body = {'/queue': queue, '/terms': terms, '/documents': documents, '/conflicts': conflicts,
+        body = {'/relationships': relationships, '/queue': queue,
+                '/terms': terms, '/documents': documents, '/conflicts': conflicts,
                 '/source': source, '/evidence': evidence}[path](db, args, off)
     return layout(app, title, body)

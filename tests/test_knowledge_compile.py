@@ -386,3 +386,60 @@ def test_ir_replay_does_not_trust_cached_parser_or_hidden_registry_facts(tmp_pat
     data['blocks'][0]['text'] = 'Panel: Count = 55'
     write(args[-1], data)
     reg(*args, '--out', tmp_path/'altered', error='does not reproduce')
+
+
+def test_reviewed_role_resolved_only_in_the_source_doc_and_hash(tmp_path, reg, runner):
+    source = tmp_path / 'record.txt'
+    source.write_text('Chủ đầu tư (CĐT): Panel.\nCĐT: Count = 40', encoding='utf-8')
+    docs = [dict(id=doc, path=source.name, links=[]) for doc in ('record', 'other')]
+    reg('apply', write(tmp_path / 'manifest.json', dict(module='screen', **TERMS, documents=docs)))
+    reg('discover', '--doc', 'record')
+    reg('review', 1, 'accept', '--version', 1, '--actor', 'reviewer', '--reason', 'test')
+    before = (tmp_path / 'db').read_bytes()
+    result = reg('compile', source, '--doc', 'record', '--out', tmp_path / 'first')
+    assert result['fact_sources'] == 1 and runner == ['quotes', 'fill', 'check']
+    assert rows(tmp_path / 'first')[1]['links'][0]['entity'] == '@a'
+    cite, = rows(tmp_path / 'first')[1]['entity_resolution']
+    assert (cite['proposal'], cite['version'], cite['page'], cite['line']) == (1, 2, 1, 1)
+    assert cite['entity'] == '@a' and cite['relation'] == 'has_role' and cite['spelling'] == 'CĐT'
+    assert cite['sha256'] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert cite['excerpt'] == 'Chủ đầu tư (CĐT): Panel.'
+    assert reg('compile', source, '--doc', 'other', '--out', tmp_path / 'two')['fact_sources'] == 0
+    assert 'Unknown entity' in rows(tmp_path / 'two')[1]['reason']
+    assert not [r for r in reg('suggest', source)['results'] if r['name'] == 'CĐT']
+    assert [r for r in reg('suggest', source, '--doc', 'record')['results'] if r['name'] == 'CĐT']
+    source.write_text('CĐT is someone else.\nCĐT: Count = 40', encoding='utf-8')
+    reg('suggest', source, '--doc', 'record', error='Source changed')
+    previous = reg('compile', source, '--doc', 'record', '--out', tmp_path / 'three', '--previous', tmp_path / 'first')
+    assert previous['changed'] and previous['fact_sources'] == 0
+    assert 'entity_resolution' not in rows(tmp_path / 'three')[1]
+    assert rows(tmp_path / 'three')[1]['reused_parse'] and 'Unknown entity' in rows(tmp_path / 'three')[1]['reason']
+    assert (tmp_path / 'db').read_bytes() == before
+
+
+def test_conflicting_unreviewed_role_cannot_fall_back_to_manifest_entity(tmp_path, reg, runner):
+    file = tmp_path / 'A.txt'
+    file.write_text('Chủ đầu tư (CĐT): Panel.\nCĐT: Count = 40', encoding='utf-8')
+    spec = dict(module='screen', concepts=TERMS['concepts'],
+                entities=TERMS['entities'] + [dict(id='other', type='Pilot', label='CĐT')],
+                documents=[dict(id='A', path=file.name, links=[])])
+    reg('apply', write(tmp_path / 'manifest.json', spec))
+    reg('discover', '--doc', 'A')
+    assert reg('compile', file, '--doc', 'A', '--out', tmp_path / 'build')['fact_sources'] == 0
+    assert 'Ambiguous entity' in rows(tmp_path / 'build')[1]['reason']
+    assert runner == []
+
+
+@pytest.mark.parametrize('register', [False, True])
+def test_fresh_compilation_must_detect_local_redefinition_before_discover(tmp_path, reg, runner, register):
+    src = tmp_path / 'input.txt'
+    src.write_text('Bên mua (CĐT): Panel.\nCĐT: Count = 41', encoding='utf-8')
+    spec = dict(module='screen', concepts=TERMS['concepts'],
+                entities=TERMS['entities'] + [dict(id='other', type='Pilot', label='CĐT')],
+                documents=[dict(id='A', path=src.name, links=[])] if register else [])
+    reg('apply', write(tmp_path / 'manifest.json', spec))
+    before = (tmp_path / 'db').read_bytes()
+    assert reg('compile', src, '--doc', 'A', '--out', tmp_path / 'build')['fact_sources'] == 0
+    block = rows(tmp_path / 'build')[1]
+    assert block['status'] == 'pending' and 'Ambiguous entity' in block['reason']
+    assert runner == [] and before == (tmp_path / 'db').read_bytes()

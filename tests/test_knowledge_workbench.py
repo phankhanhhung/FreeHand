@@ -239,3 +239,76 @@ def test_launcher_publication_waits_only_for_wsl_forwarding(case, tmp_path, monk
     assert cli.main(['knowledge', '--db', str(path), '--namespace', 'case', 'workbench', '--launch-file',
                      str(launch)]) == 0
     assert order == [*delay, 'serve']
+
+
+def test_browser_review_guards_and_relationships(case, tmp_path, chrome_page):
+    path, reg = case
+    text = ('Chủ đầu tư (CĐT): Panel A.\nChủ đầu tư (CĐT): Panel B.\n'
+            'Bà Linh đại diện cho Panel A.\nPanel A (tên cũ: Old Panel).')
+    (tmp_path / 'C.txt').write_text(text, encoding='utf-8')
+    spec = dict(module='policy', entities=[dict(id='b', label='Panel B', type='Trial')],
+                documents=[dict(id='C', path='C.txt', links=[])])
+    manifest = tmp_path / 'terms.json'
+    manifest.write_text(json.dumps(spec), encoding='utf-8')
+    reg('apply', manifest)
+    reg('discover', '--doc', 'C')
+    left, right, old = reg('proposals', '--doc', 'C')['results']
+    app = wb.Workbench(path, 'case', 'reviewer')
+    with serve(app) as port:
+        root = f'http://127.0.0.1:{port}/{ENTRIES[port]}'
+        chrome_page.navigate(root + '/item?kind=alias&id=' + str(left['id']))
+        assert 'competing_entity' in chrome_page.eval('document.body.textContent')
+        assert not chrome_page.eval("document.querySelector('button[value=accept]') !== null")
+        assert request(port, '/review', form(app, id=left['id']))[0] == 409
+        assert request(port, '/review', form(app, id=right['id'], action='reject'))[0] == 303
+        chrome_page.navigate(root + '/item?kind=alias&id=' + str(left['id']))
+        assert 'Chỉ tra tên' in chrome_page.eval('document.body.textContent')
+        chrome_page.eval("document.querySelector('input[name=reason]').value='fixture'; "
+                         "document.querySelector('button[value=accept]').click()")
+        chrome_page.wait_for("document.querySelector('button[value=reopen]') !== null")
+        chrome_page.navigate(root + '/relationships?relation=represents')
+        assert 'Linh → Panel A' in chrome_page.eval('document.body.textContent')
+        chrome_page.eval("document.querySelector('td a').click()")
+        chrome_page.wait_for("document.querySelector('pre')?.textContent.includes('Linh')")
+        chrome_page.navigate(root + '/terms?' + urlencode({'q': 'CĐT'}))
+        assert 'CĐT · C v1' in chrome_page.eval('document.body.textContent')
+        chrome_page.navigate(root + '/item?kind=alias&id=' + str(old['id']))
+        assert 'không dùng làm tên tra cứu' in chrome_page.eval('document.body.textContent')
+        assert not chrome_page.exceptions
+
+
+def test_relationships_escape_payloads_and_never_cross_namespaces(case, tmp_path):
+    path, reg = case
+    f = tmp_path / 'C.txt'
+    f.write_text('Panel A (tên cũ: <img src=x>).', encoding='utf-8')
+    manifest = tmp_path / 'terms.json'
+    manifest.write_text(json.dumps(dict(module='policy', documents=[dict(id='C', path=f.name, links=[])])))
+    reg('apply', manifest)
+    reg('discover', '--doc', 'C')
+    for ns in ('case', 'other'):
+        with serve(wb.Workbench(path, ns)) as port:
+            status, body, _ = request(port, '/relationships')
+            assert status == 200 and '<img' not in body
+            assert ('&lt;img src=x&gt;' in body) == (ns == 'case')
+
+
+def test_long_source_opens_at_cited_line_not_at_beginning_of_conversation(case, tmp_path):
+    from html import unescape
+    import re
+    db, reg = case
+    source = tmp_path / 'long.txt'
+    source.write_text('Beginning of thread\n' + 'Long message.\n'*1000 + 'Panel A (TST).', encoding='utf-8')
+    manifest = tmp_path / 'long.json'
+    manifest.write_text(json.dumps(dict(module='policy', documents=[dict(id='thread', path='long.txt', links=[])])))
+    reg('apply', manifest)
+    reg('discover', '--doc', 'thread')
+    p, = reg('proposals', '--doc', 'thread')['results']
+    with serve(wb.Workbench(db, 'case')) as port:
+        for route in ('/relationships?doc=thread', '/item?kind=alias&id=' + str(p['id'])):
+            status, body, _ = request(port, route)
+            assert status == 200
+            url = unescape(re.search(r'href="(source\?[^"]+)"', body)[1])
+            status, text, _ = request(port, '/' + url)
+            assert status == 200 and 'Panel A (TST)' in text and 'Beginning of thread' not in text
+        source.write_text('a new document')
+        assert request(port, '/' + url)[0] == 400

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import artifacts, knowledge_aliases as aliases, knowledge_alignment as alignment, knowledge_store as store
+from freehand import knowledge_identity
 
 NAME = r'[^\W\d]\w*'
 QUALIFIED = rf'{NAME}(?:\.{NAME})*'
@@ -56,12 +57,13 @@ def add_term(db: sqlite3.Connection, kind: str, spec: dict) -> None:
             raise ValueError('Names starting with @ are reserved for IDs')
         folded = artifacts.normalized(alias)
         if kind == 'entity' and db.execute(
-                'SELECT 1 FROM proposals WHERE namespace=scope() AND entity=? AND folded=?', (key, folded)).fetchone():
+                'SELECT 1 FROM proposals WHERE namespace=scope() AND folded=? AND NOT EXISTS '
+                "(SELECT 1 FROM names WHERE kind='entity' AND id=? AND folded=?)", (folded, key, folded)).fetchone():
             raise ValueError('Use review for an alias in the proposal history; do not bypass a decision')
         db.execute('INSERT OR IGNORE INTO main.names VALUES (scope(),?,?,?,?)', (kind, key, alias, folded))
 
 
-def matches(db: sqlite3.Connection, kind: str, name: str | None) -> list[dict]:
+def matches(db: sqlite3.Connection, kind: str, name: str | None, *, doc=None, local=False) -> list[dict]:
     sql = 'SELECT * FROM terms WHERE kind=?'
     args = [kind]
     if name:
@@ -69,27 +71,44 @@ def matches(db: sqlite3.Connection, kind: str, name: str | None) -> list[dict]:
             sql += ' AND id=?'
             args.append(name[1:])
         else:
-            sql += ' AND id IN (SELECT id FROM names WHERE kind=? AND folded=?)'
-            args.extend([kind, artifacts.normalized(name)])
+            folded = artifacts.normalized(name)
+            sql += ' AND id IN (SELECT id FROM names WHERE kind=? AND folded=?'
+            args.extend([kind, folded])
+            if local and kind == 'entity':
+                sql += ' UNION SELECT id FROM local_names WHERE folded=?'
+                args.append(folded)
+                if doc is not None:
+                    sql += ' AND doc=?'
+                    args.append(doc)
+            sql += ')'
     return [dict(r) for r in db.execute(sql + ' ORDER BY id', args)]
 
 
-def resolve(db: sqlite3.Connection, kind: str, name: Any) -> dict:
+def resolve(db: sqlite3.Connection, kind: str, name: Any, *, doc=None, local=False) -> dict:
+    # A new or replacement manifest cannot inherit a reviewed alias, even from the same document ID.
     name = text(name, kind)
-    candidates = matches(db, kind, name)
+    candidates = matches(db, kind, name, doc=doc, local=local)
     if not candidates:
         raise ValueError(f'Unknown {kind}: {name}')
     if len(candidates) != 1:
         choices = ', '.join('@' + r['id'] for r in candidates)
         raise ValueError(f'Ambiguous {kind} {name!r}; specify one of: {choices}')
+    if local and kind == 'entity' and not name.startswith('@'):
+        knowledge_identity.ensure_uncontested(db, artifacts.normalized(name), candidates[0]['id'], doc)
     return candidates[0]
 
 
-def catalog(db: sqlite3.Connection, kind: str, name: str | None) -> list[dict]:
-    rows = matches(db, kind, name)
+def catalog(db: sqlite3.Connection, kind: str, name: str | None, doc: str | None = None) -> list[dict]:
+    local = kind == 'entity' and db.execute('PRAGMA user_version').fetchone()[0] in (2, store.VERSION)
+    rows = matches(db, kind, name, doc=doc, local=local)
     for row in rows:
         row['names'] = [r[0] for r in db.execute('SELECT spelling FROM names WHERE kind=? AND id=? ORDER BY folded',
                                                 (kind, row['id']))]
+        if local:
+            refs = db.execute('SELECT doc,revision,spelling,relation,proposal FROM local_names '
+                              'WHERE id=? AND (? IS NULL OR doc=?) ORDER BY doc,folded', (row['id'], doc, doc))
+            if local_names := [dict(r) for r in refs]:
+                row['local_names'] = local_names
         if kind == 'concept':
             row['relations'] = [dict(r) for r in db.execute(
                 'SELECT * FROM relations WHERE source=? OR target=? ORDER BY source,relation,target',
@@ -151,10 +170,16 @@ def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
     if not isinstance(symbols, dict):
         raise ValueError('symbols must map document-local names to entities')
     entities = {text(k, 'symbol', NAME): resolve(db, 'entity', v) for k, v in symbols.items()}
-    links = list(dict.fromkeys(binding(db, link, entities) for link in items(spec, 'links')))
+    entries = items(spec, 'links')
+    links = list(dict.fromkeys(binding(db, link, entities) for link in entries))
+    references = [*symbols.values(), *(link['entity'] for link in entries if 'entity' in link)]
     with artifacts.open_index(path) as (index, digest, _):
         if 'sha256' in spec and spec['sha256'] != digest:
             raise ValueError(f'{doc}: SHA-256 mismatch')
+        if any(not ref.strip().startswith('@') for ref in references):
+            conflicts = aliases.source_conflicts(db, index)
+            for ref in references:
+                aliases.check_reference(ref, conflicts)
         last_page = None
         for link in sorted(links, key=lambda row: row[0]):
             page = link[0]
@@ -241,7 +266,18 @@ def find(db: sqlite3.Connection, args: argparse.Namespace, *, facts: bool = Fals
     for field in ('entity', 'concept', 'doc', 'declaration', 'page', 'sha256'):
         value = getattr(args, field, None)
         if value is not None:
-            if field in ('entity', 'concept'):
+            if field == 'entity' and not value.strip().startswith('@'):
+                folded = artifacts.normalized(value)
+                local = db.execute('PRAGMA user_version').fetchone()[0] in (2, store.VERSION)
+                value = resolve(db, field, value, doc=args.doc, local=local)['id']
+                primary = "SELECT 1 FROM names WHERE kind='entity' AND folded=?"
+                if local and not db.execute(primary, (folded,)).fetchone():
+                    if getattr(args, 'history', False):
+                        raise ValueError('Use @id for historical links; local names are revision-specific')
+                    filters.append('EXISTS (SELECT 1 FROM local_names n WHERE n.folded=? AND n.id=l.entity '
+                                   'AND n.doc=l.doc AND n.revision=l.revision)')
+                    values.append(folded)
+            elif field in ('entity', 'concept'):
                 value = resolve(db, field, value)['id']
             filters.append(('d.' if field == 'sha256' else 'l.') + field + '=?')
             values.append(value)
@@ -318,6 +354,10 @@ def suggest(db: sqlite3.Connection, args: argparse.Namespace) -> dict:
     rows = []
     skipped = 0
     with artifacts.open_index(args.file) as (index, digest, _):
+        if args.doc:
+            aliases.verify(digest, aliases.latest(db, args.doc))
+            names.extend(db.execute("SELECT 'entity',id,spelling,folded FROM local_names "
+                                    "WHERE doc=? ORDER BY id,folded", (args.doc,)))
         for page, folded in index.execute('SELECT page,folded FROM pages ORDER BY page'):
             for kind, key, spelling, alias in names:
                 if alias not in folded:
@@ -380,7 +420,7 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
         return alignment.proof(db, args.id)
     if args.operation in ('discover', 'propose'):
         if args.operation == 'propose':
-            result = aliases.manual(db, args, resolve(db, 'entity', args.entity)['id'])
+            result = aliases.discover(db, args, resolve(db, 'entity', args.entity)['id'])
         else:
             result = aliases.discover(db, args)
         if args.dry_run:
@@ -388,6 +428,8 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
         return dict(module=module, dry_run=args.dry_run, **result)
     if args.operation == 'mentions':
         return dict(module=module, **paged(aliases.mentions(db, args), args))
+    if args.operation == 'relationships':
+        return dict(module=module, **paged(aliases.relationships(db, args), args))
     if args.operation == 'proposals':
         return dict(module=module, **paged(aliases.proposals(db, args), args))
     if args.operation == 'review':
@@ -405,7 +447,7 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
     if args.operation == 'form':
         return form(db, module, args)
     if args.operation in ('entity', 'concept'):
-        return dict(module=module, results=catalog(db, args.operation, args.name))
+        return dict(module=module, results=catalog(db, args.operation, args.name, getattr(args, 'doc', None)))
     if args.operation == 'documents':
         sql = 'SELECT doc,revision,path,sha256 FROM documents'
         if not args.history:
@@ -438,7 +480,7 @@ def run(args: argparse.Namespace) -> int:
             if args.operation == 'compile':
                 from freehand import knowledge_compile
                 if version == 1:
-                    raise ValueError('Compile with a v2 registry: migrate --output NEW_DB first')
+                    raise ValueError('Compile with a v2 or v3 registry: migrate --output NEW_DB first')
                 output = knowledge_compile.compile_file(db, args)
             elif args.operation in ('migrate', 'snapshot'):
                 output = store.copy_registry(db, args.output, namespace, migrate=args.operation == 'migrate')
@@ -449,8 +491,9 @@ def run(args: argparse.Namespace) -> int:
                     store.initialize(db)
                 if version == 1:
                     v2_only = ('namespaces', 'history', 'proposals', 'mentions', 'signatures', 'alignments',
-                               'align', 'rate-proof')
-                    if writing or namespace != 'default' or args.operation in v2_only:
+                               'align', 'rate-proof', 'relationships')
+                    scoped = args.operation in ('entity', 'suggest') and args.doc is not None
+                    if writing or namespace != 'default' or args.operation in v2_only or scoped:
                         raise ValueError('Read-only v1 registry: migrate --output NEW_DB before using v2 features')
                 else:
                     store.bind(db, namespace)
@@ -474,11 +517,12 @@ def register(sub: Any) -> None:
     knowledge_workbench.register(actions)
     actions.add_parser('namespaces', help='list isolated namespaces and K modules')
     history = actions.add_parser('history', help='show changes and decision history in this namespace')
-    for name, detail in [('migrate', 'copy a v1 registry to a new v2 file'),
+    for name, detail in [('migrate', 'copy a v1 or v2 registry to a new v3 file'),
                          ('snapshot', 'back up the entire registry into a new file')]:
         actions.add_parser(name, help=detail).add_argument('--output', type=Path, required=True)
     scan = actions.add_parser('discover', help='queue possible entity aliases from one registered source')
     scan.add_argument('--doc', required=True)
+    scan.add_argument('--ir', type=Path, help='also require reproducible D-IR from this namespace and source')
     scan.add_argument('--dry-run', action='store_true', help='preview candidates without saving proposals')
     manual = actions.add_parser('propose', help='submit a source-backed alias for review')
     for option in ('doc', 'entity', 'alias', 'quote', 'actor', 'reason'):
@@ -490,6 +534,14 @@ def register(sub: Any) -> None:
     proposals = actions.add_parser('proposals', help='list pending alias suggestions and source evidence')
     proposals.add_argument('--doc')
     proposals.add_argument('--history', action='store_true', help='include decisions and superseded proposals')
+    edges = actions.add_parser('relationships', help='inspect typed, source-bound entity evidence, not K facts')
+    edges.add_argument('--doc')
+    edges.add_argument('--revision', type=int, help='with --doc, inspect this specific revision')
+    edges.add_argument('--message', help='source mail ordinal, not an authenticated message identifier')
+    edges.add_argument('--entity', help='@id of either endpoint at the time of discovery')
+    edges.add_argument('--name', help='literal name of either endpoint')
+    edges.add_argument('--relation', help='filter by relationship type')
+    edges.add_argument('--history', action='store_true', help='also show observations on superseded revisions')
     sigs = actions.add_parser('signatures', help='definition signatures by source and revision')
     sigs.add_argument('--doc')
     sigs.add_argument('--concept')
@@ -518,6 +570,8 @@ def register(sub: Any) -> None:
     for kind in ('entity', 'concept'):
         p = actions.add_parser(kind, help=f'list {kind} IDs or look up an alias or @id')
         p.add_argument('name', nargs='?')
+        if kind == 'entity':
+            p.add_argument('--doc', help='only include local names from this current document')
     docs = actions.add_parser('documents', help='list document revisions and hashes')
     lookup = actions.add_parser('find', help='filter citations by entity, concept, K declaration or source')
     inspect = actions.add_parser('inspect', help='match a file to known revisions by hash, path or document ID')
@@ -525,13 +579,14 @@ def register(sub: Any) -> None:
     inspect.add_argument('--doc', help='also show the current revision of this document ID')
     preview = actions.add_parser('suggest', help='find candidate aliases on pages without binding them')
     preview.add_argument('file', type=Path)
+    preview.add_argument('--doc', help='also check local names if the current source digest matches')
     page = actions.add_parser('source', help='print one original page for kf quotes, checking the document digest')
     page.add_argument('--doc', required=True)
     page.add_argument('--revision', type=int)
     page.add_argument('--page', type=int, required=True)
     for p in (docs, lookup):
         p.add_argument('--history', action='store_true', help='include superseded revisions')
-    for p in (docs, lookup, preview, inspect, history, proposals, evidence, sigs, pairs, compare):
+    for p in (docs, lookup, preview, inspect, history, proposals, evidence, edges, sigs, pairs, compare):
         p.add_argument('--limit', type=int, default=20)
         p.add_argument('--offset', type=int, default=0)
     lookup.add_argument('--concept')

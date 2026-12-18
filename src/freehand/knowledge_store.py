@@ -9,7 +9,9 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-VERSION = 2
+from freehand import knowledge_identity
+
+VERSION = 3
 SCHEMA = '''
 CREATE TABLE namespaces(namespace TEXT PRIMARY KEY, module TEXT NOT NULL);
 CREATE TABLE terms(
@@ -81,7 +83,9 @@ def schema_version(db: sqlite3.Connection) -> int:
     if not tables:
         return 0
     version = db.execute('PRAGMA user_version').fetchone()[0]
-    if version == VERSION and 'namespaces' in tables and 'events' in tables:
+    if version == VERSION and not {'entity_evidence', 'alias_profiles'} <= tables:
+        raise ValueError('Incomplete identity schema')
+    if version in (2, VERSION) and 'namespaces' in tables and 'events' in tables:
         return version
     if version == 0 and tables == set(LEGACY):
         for name, fields in LEGACY.items():
@@ -92,9 +96,10 @@ def schema_version(db: sqlite3.Connection) -> int:
     raise ValueError('Not a supported knowledge registry')
 
 
-def initialize(db: sqlite3.Connection) -> None:
+def initialize(db: sqlite3.Connection, *, upgrade=False) -> None:
     # executescript would implicitly commit the enclosing transaction.
-    for stmt in SCHEMA.split(';'):
+    schema = ('' if upgrade else SCHEMA) + knowledge_identity.SCHEMA
+    for stmt in schema.split(';'):
         if stmt.strip():
             db.execute(stmt)
     db.execute(f'PRAGMA user_version={VERSION}')
@@ -108,18 +113,17 @@ def bind(db: sqlite3.Connection, namespace: str) -> None:
         fields = ('rowid AS rowid,' if table == 'links' else '') + LEGACY[table]
         db.execute(f'CREATE TEMP VIEW {table} AS SELECT {fields} FROM main.{table} WHERE namespace=scope()')
     db.execute('CREATE TEMP VIEW current_docs AS SELECT doc,max(revision) AS revision FROM documents GROUP BY doc')
-    # Revoking an alias or replacing its source withdraws its visibility; no canonical IDs are rewritten.
+    # Manifest names are global. A role in one document must never seed proposals or bind another document.
     db.execute('''CREATE TEMP VIEW names AS
-        SELECT kind,id,spelling,folded FROM main.names WHERE namespace=scope()
-        UNION ALL SELECT 'entity',entity,alias,folded FROM main.proposals JOIN current_docs USING(doc,revision)
-              WHERE namespace=scope() AND status='accepted' ''')
+        SELECT kind,id,spelling,folded FROM main.names WHERE namespace=scope()''')
+    knowledge_identity.bind(db)
 
 
 def copy_registry(db: sqlite3.Connection, target: Path, namespace: str, *, migrate: bool) -> dict:
     """Publish a consistent, checked copy without overwriting the input or any existing output."""
     version = schema_version(db)
-    if migrate and version != 1:
-        raise ValueError('migrate expects a v1 registry; use snapshot for v2')
+    if migrate and version not in (1, 2):
+        raise ValueError('migrate expects v1 or v2; use snapshot to back up the current schema')
     if not version:
         raise ValueError('Empty registry')
     if target.exists():
@@ -128,7 +132,7 @@ def copy_registry(db: sqlite3.Connection, target: Path, namespace: str, *, migra
         tmp = Path(folder) / 'registry.sqlite'
         tmp.touch(mode=0o600)
         with contextlib.closing(sqlite3.connect(tmp)) as dst:
-            if migrate:
+            if migrate and version == 1:
                 dst.execute('PRAGMA foreign_keys=ON')
                 with dst:
                     dst.execute('BEGIN IMMEDIATE')
@@ -145,6 +149,13 @@ def copy_registry(db: sqlite3.Connection, target: Path, namespace: str, *, migra
                     event(dst, 'migrate', {'from_version': 1, 'module': module})
             else:
                 db.backup(dst)
+                if migrate:
+                    with dst:
+                        dst.execute('BEGIN IMMEDIATE')
+                        initialize(dst, upgrade=True)
+                        dst.execute("INSERT INTO events(namespace,actor,operation,details) "
+                                    "SELECT namespace,?,'migrate',? FROM namespaces ORDER BY namespace",
+                                    (getpass.getuser(), json.dumps({'from_version': 2, 'to_version': VERSION})))
             if dst.execute('PRAGMA integrity_check').fetchone()[0] != 'ok' or dst.execute(
                     'PRAGMA foreign_key_check').fetchone():
                 raise ValueError('Registry copy failed integrity check')

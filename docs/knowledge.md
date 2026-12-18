@@ -22,10 +22,11 @@ revisions, including documents without links. `same_content` matches the bytes e
 match alone as proof of identity. `links` is a count, not a guarantee of complete coverage. Page through results
 with `--limit` and `--offset`. Use `suggest` to find possible names in new content; these are not approvals.
 
-## Registry v2: isolate cases and keep the original database
+## Registry v3: isolate cases and keep the original database
 
-A new database starts in v2. Existing v1 registries remain readable in the default namespace. To update one,
-copy it to a **new** file first. The migration requires only the database, not the original document files.
+New databases start in v3. To use scoped identity decisions on a v1 or v2 registry, migrate to a **new file**.
+Never point an old reader at a v3 file. A v1 database remains readable in `default`; v2 keeps its namespaces,
+documents, links, concept workflow and history. No original files are needed for migration itself.
 
 ```bash
 freehand knowledge --db old.sqlite --namespace case02 migrate --output cases.sqlite
@@ -35,7 +36,12 @@ reg history
 reg snapshot --output before-review.sqlite
 ```
 
-`migrate` takes a consistent read of v1 and checks integrity and references before publishing the new file.
+`migrate` takes a consistent read, checks integrity and references, then publishes the new file. The namespace
+argument sets the destination for v1 only. A v2 migration copies **all** namespaces and preserves decision IDs.
+Pre-v3 alias decisions lack a relationship type. They are historical only (`unclassified`, `needs_rescan`), not
+active names, on both the v2 read path and the migrated copy. Pending proposals need a new `discover` on v3.
+For a past acceptance a reviewer must explicitly reopen, rescan the unchanged source, inspect the new version
+and decide again; scanning alone never upgrades an acceptance. Rejected pairs remain suppressed.
 `snapshot` copies the whole database (all namespaces) to a new file, without changing the schema. Neither
 command overwrites existing outputs. For rollback, stop writers, keep the newer DB and point `--db` at the
 original or a copy of the desired snapshot. A snapshot includes decisions, not the source files or external K code.
@@ -61,12 +67,45 @@ reg mentions 1                          # use the actual proposal ID
 reg proposals --history
 ```
 
-`discover` scans the registered, hash-checked source via Fastpath. No model or network access is required. It
-looks for definitions such as `Long Name (LN)`, `Bên giao thầu (CĐT): Company`, registered contact lines, email
-display names, initials, diacritic and company-suffix variants and single-letter spelling differences in long
-multi-word names. Fuzzy matching skips numbers and long lines (over 4096 characters). This is a heuristic, not
-proof of identity. An email can be shared, a transliteration ambiguous, a role specific to a single contract.
-Only manifest names seed discovery, never newly accepted suggestions. No cascading guesses.
+`discover` scans the registered, hash-checked source via Fastpath. Optional `--ir INPUT.json` also requires a
+reproducible D-IR with this exact namespace, document and digest. No model, network or K execution is involved.
+Only manifest names seed matches. Neither newly proposed nor accepted names trigger further guesses. Keep the
+registry private: even an unassigned observation can retain names, addresses and verbatim excerpts.
+
+```bash
+reg relationships --doc contract --relation has_role
+reg relationships --doc contract --name 'Bên A'
+reg relationships --entity @client                  # either endpoint at scan time
+reg relationships --doc correspondence --message 482
+reg relationships --doc contract --revision 1        # or --history for all revisions
+reg entity CĐT --doc contract
+reg suggest contract.txt --doc contract              # verify the registered bytes before using local names
+reg find --entity CĐT --doc contract
+reg form --entity @client                            # deliberate cross-document query
+```
+
+`relationships` shows directed textual observations, including those that **did not** enter the review queue.
+Read `subject → target`, possible endpoint IDs (`owners`, `targets`), issues, evidence and decision separately.
+Every observation has a namespace, document, revision, file digest, physical page, one-based line, offset and
+hash. `--message` filters numbered mail sections, not authenticated message IDs. Name evidence from one
+numbered mail cannot bind the entire collection. Pointers from a role to a clause (`role_hints`) are suggestions,
+not a resolution of the target or proof of authority. `status` records a decision; **only `active_name`**
+indicates an observation currently usable for name lookup. Inspect all pages with `next_offset`.
+
+| Relation | Interpretation and review effect |
+| --- | --- |
+| `same_as`, `has_role` | Explicit spelling or role; only a reviewed name in this document revision. |
+| `spelling_variant` | Initials, missing accents, company suffixes or a repeated letter; review required. |
+| `formerly_known_as`, `contact`, `display_name` | Historical/contact evidence only, even after acceptance. |
+| `represents`, `employed_by`, `authorized_by` | Person → principal/employer/grantor, **not** identity or authority. |
+| `different_from`, `withdrawn`, `supersedes` | Negative or replacement evidence; no automatic substitution. |
+
+The local parser uses bounded Vietnamese and some English declaration patterns, including a party label followed
+by a name on the next line. Bare field roles, quoted/draft material, currency codes and prose are not inferred
+as aliases. Full-document checks can withhold, for example, an abbreviation revoked later, ambiguous holders,
+a shared mailbox or a name used with several mailboxes. Contact checks include other current, scanned documents
+in this namespace. No claim is made to understand all clauses, OCR/layout, time ranges or informal corrections.
+Unknown and incomplete observations require investigation. Search misses do not prove absence.
 
 A scan reports at most 20 example proposals, plus counts of newly recorded proposals and mentions. `--dry-run`
 rolls back the registry transaction. Repeating a scan adds no duplicate evidence. A proposal is scoped to an
@@ -91,13 +130,23 @@ reg review 2 reject --version 1 --actor reviewer --reason 'Different legal entit
 reg review 1 reopen --version 2 --actor reviewer --reason 'Recheck the supporting evidence'
 ```
 
-Only accepted aliases on current document revisions participate in lookup. Accepting checks the source bytes
-again and refuses name collisions. Replacing the source revision or reopening the decision removes that
-alias from future lookups, without rewriting historical ID links or previously generated K files. Rejection
-suppresses the same alias/entity pair within that namespace, even across documents, until reopened. It does not
-assert a universal fact about unrelated cases. A stale decision version is refused. Previously queued aliases
-cannot bypass review by being added to the manifest. The UI, semantic concept matching and K authority are
-separate from this CLI workflow.
+Before accepting check `relation`, `binds_name`, `can_accept`, `issues` and the whole context, not just a
+short quote. Explicit single-line submissions must be uniquely located and are subject to context checks too.
+Automatic decisions are not supported. Both Workbench and CLI check the source bytes and review version again.
+A new source revision or reopening suspends the previous binding without changing historical links or exports.
+Rejection suppresses the same alias/entity pair **in this namespace**, even across documents, until reopened.
+An accepted name can become inactive after a new collision. Review decisions are not global entity merges.
+Neither a blocked proposal nor one rejected earlier can be bypassed by adding the spelling to a manifest.
+
+Manifest names are global to their namespace. In contrast, even a reviewed spelling is local to a document
+ID and current revision. Two contracts can use `CĐT` for different organizations. Unscoped `entity` can list
+both with `local_names`; an ambiguous `find` or `form` must use `--doc` or `@id`. A unique local name only
+returns links from its supporting sources. Use `@id` for history and for explicit cross-document joins.
+`suggest` without `--doc` uses manifest names only. Import links and symbols by `@id`, not a previous local
+name. When binding by spelling, both import and compilation check for conflicting declarations in the actual
+input even before `discover`; this check can block a match but cannot grant a new one. It never resolves
+a conflicting source by silently accepting a candidate. The database stores snapshots: opening the source,
+discovery, approval and compilation check the bytes; a catalog lookup is not a live filesystem monitor.
 
 ## Reproducible two-source example
 
@@ -221,7 +270,7 @@ requirement need not conflict: represent them with different **properties** if t
 The optional `signature` on a **concept-level** link describes one definition, not a value for an entity. An agent
 or analyst maps the source to these controlled IDs. Identical labels, quotes in two languages, and string similarity
 are not evidence of a common meaning on their own. This is not automatic natural-language extraction. The two
-extra tables are added transactionally on first use in a v2 registry. A manifest without signatures retains the
+extra tables are added transactionally on first use in a v2 or v3 registry. A manifest without signatures retains the
 original document fingerprint. For an existing document use `replaces` and the complete link set, as above.
 
 For example, given a registered concept `@rate`, the following is one entry in `documents[].links`:
@@ -336,8 +385,10 @@ with its source context or bind the citation to its final reviewed declaration b
   position**, not semantic similarity. Reused parser output is resolved and checked again. A prior annotated
   interpretation is not proof for the next version: supply a plan pinned to the new bytes. Older parser versions
   are rescanned instead of reusing an interpretation accepted by a different grammar. Changed source bytes
-  never inherit old document links; old links are exported separately in `prior-links.json`. Accepted aliases
-  supported only by the superseded version of this document do not participate in the preview.
+  never inherit old document links; old links are exported separately in `prior-links.json`. Reviewed names
+  require the same namespace, document ID, current revision and matching source hash (even for `--previous`).
+  Inspect `entity_resolution` on a `blocks.jsonl` row for its proposal, decision version and definition citation.
+  This is a provenance pointer, not a K premise or an endorsement of the translated value.
 - Input module code is an explicit dependency: `compile` does **not** update or invalidate external `.k` files when
   a PDF changes. Before any authorized `apply`, review the full proposed set, including omissions and new terms,
   compare against the prior revision, and add the correct `replaces` yourself if needed. Use `apply --dry-run`
@@ -405,15 +456,17 @@ random URL. `--port N` chooses a local port, **not** a public listener. Only tru
 created. A launcher is a bearer capability, not a user account. Any holder with access to the listener has the
 rights of this instance. A launcher must not exist beforehand; remove or archive old launchers yourself.
 
-The Workbench serves one operator-selected v2 registry and namespace, independently of chat. There is no model,
+The Workbench serves one v2/v3 registry and namespace, independently of chat. There is no model,
 remote upload, arbitrary filesystem browser, database switcher or third-party script. Reads open SQLite in
 read-only mode. Document versions and evidence links lead to the extracted physical page, not an embedded PDF
 viewer; source bytes must still match the recorded hash. Viewing or approving a source can build the normal
 local Fastpath plaintext cache. The conflicting-values panel compares raw value strings on current citations
 for the same entity/property concept; different periods, units or equivalent numeric spellings need human review.
 
-The review queue shows alias mentions and concept definitions side by side. Pending and historical views are
-separate. A supported conversion can show its generated K proposition; the server does not execute a proof.
+The **Quan hệ** page filters observed relationships by document, name, type, `@id` or mail ordinal. Source
+links on long mail pages open near the cited text. The alias detail page explains the scope, blocking issues
+and review effect. Use a v3 copy to submit alias decisions. Pending and historical queue views are separate.
+A supported conversion can show its generated K proposition; the server does not execute a proof.
 To allow human decisions, restart explicitly against the intended DB (prefer a copy for demonstrations):
 
 ```bash

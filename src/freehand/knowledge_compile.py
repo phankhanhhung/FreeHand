@@ -14,7 +14,8 @@ import subprocess
 import tempfile
 from typing import Any
 
-from freehand import artifacts, knowledge as registry, knowledge_alignment, knowledge_store
+from freehand import artifacts, knowledge as registry, knowledge_aliases, knowledge_alignment
+from freehand import knowledge_identity, knowledge_store
 
 FORMAT = 1
 PARSER_VERSION = 2
@@ -171,15 +172,21 @@ def require_literal(quote: str, value: str) -> None:
         raise ValueError(f'Quote does not contain literal {value}')
 
 
-def fact(db: sqlite3.Connection, row: dict, data: dict) -> dict:
+def fact(db: sqlite3.Connection, row: dict, data: dict, doc: str | None, conflicts: set[str]) -> dict:
     registry.check_keys(data, 'entity concept value')
     value = registry.text(data.get('value'), 'literal', LITERAL)
     quote = ' '.join((row.get('quote_context', '') + ' ' + row['text']).split())
     require_literal(quote, value)
-    entity = match(db, 'entity', registry.text(data.get('entity'), 'entity'))
+    name = registry.text(data.get('entity'), 'entity')
+    knowledge_aliases.check_reference(name, conflicts)
+    entity = registry.resolve(db, 'entity', name, doc=doc, local=doc is not None)
     concept = match(db, 'concept', registry.text(data.get('concept'), 'concept'))
     link = dict(page=row['page'], quote=quote, entity='@' + entity['id'], concept='@' + concept['id'], value=value)
     registry.binding(db, link, {})
+    if doc and not name.startswith('@'):
+        evidence = knowledge_identity.citation(db, doc, artifacts.normalized(name), entity['id'])
+        if evidence:
+            row.setdefault('entity_resolution', []).append(evidence)
     return link
 
 
@@ -220,14 +227,15 @@ def law(db: sqlite3.Connection, row: dict, spec: dict, n: int, scope_key: str) -
     return link, body
 
 
-def interpret(db: sqlite3.Connection, row: dict, spec: dict, scope_key: str) -> tuple[list[dict], list[str]]:
+def interpret(db: sqlite3.Connection, row: dict, spec: dict, scope_key: str,
+              doc: str | None, conflicts: set[str]) -> tuple[list[dict], list[str]]:
     registry.check_keys(spec, 'facts laws nonformal')
     if 'nonformal' in spec:
         if len(spec) != 1:
             raise ValueError('Cannot dismiss a block while adding facts')
         row.update(status='nonformal', reason=registry.text(spec['nonformal'], 'reason'))
         return [], []
-    links = [fact(db, row, f) for f in registry.items(spec, 'facts')]
+    links = [fact(db, row, f, doc, conflicts) for f in registry.items(spec, 'facts')]
     rules = []
     for n, rule in enumerate(registry.items(spec, 'laws'), 1):
         link, body = law(db, row, rule, n, scope_key)
@@ -377,11 +385,9 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
                 raise ValueError('Use either generated types or --module-path, not both')
             (output / f'{module}.k').write_text(schema(db, plan, module), encoding='utf-8')
         same = current is not None and current['sha256'] == digest
+        local_doc = doc if same else None
+        conflicts = knowledge_aliases.source_conflicts(db, index, local_doc)
         registered = old_links(db, doc, current['revision']) if current else []
-        if current and not same:
-            # In this private snapshot only: the changed source no longer supports its own accepted aliases.
-            db.execute("UPDATE main.proposals SET status='pending' WHERE namespace=scope() AND doc=? "
-                       "AND revision=? AND status='accepted'", (doc, current['revision']))
         # A trace link is not the body of a draft law. Rebuild these from this source or a pinned plan.
         links = [r for r in registered if 'value' in r or 'signature' in r
                  or not r.get('declaration', '').startswith('draft/')] if same and not projection else []
@@ -440,10 +446,11 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
                             if projection:
                                 spec = projection.project(row, spec, automatic)
                             row['interpretation'] = spec
-                            new_links, new_rules = interpret(db, row, spec, scope_key)
+                            new_links, new_rules = interpret(db, row, spec, scope_key, local_doc, conflicts)
                         except ValueError as e:
                             if row['origin'] == 'plan':
                                 raise ValueError(f'{key}: {e}') from e
+                            row.pop('entity_resolution', None)
                             row.update(status='pending', reason=str(e))
                         else:
                             links.extend(new_links)
