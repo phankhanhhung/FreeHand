@@ -1,3 +1,5 @@
+> **Personal server fork** · [Hướng dẫn cài đặt, đăng nhập bằng mã thiết bị và kết nối app di động](docs/remote-vi.md)
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">

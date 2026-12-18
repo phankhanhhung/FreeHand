@@ -1,0 +1,31 @@
+[Unit]
+Description=Personal Freehand web and mobile server
+After=network-online.target
+
+[Service]
+Type=simple
+User=freehand
+Group=freehand
+WorkingDirectory=/var/lib/freehand
+Environment=HOME=/var/lib/freehand
+Environment=FREEHAND_HOME=/var/lib/freehand/.freehand
+ExecStart=/opt/freehand/.venv/bin/python -m freehand.remote serve https://ai.example.com
+StateDirectory=freehand
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+TasksMax=256
+MemoryMax=2G
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
