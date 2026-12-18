@@ -50,6 +50,18 @@ except ImportError:                    # run as a script (container mode)
 
 COPILOT = "copilot"
 RESPONSES, ANTHROPIC, CHAT = "openai-responses", "anthropic", "openai-chat"
+CODEX_BASE = "https://chatgpt.com/backend-api/codex"
+ACCOUNT_ROUTES = {"codex": (RESPONSES, CODEX_BASE)}
+
+
+def account_route_problem(cfg: dict[str, Any]) -> str | None:
+    route = ACCOUNT_ROUTES.get(str(cfg.get("auth")))
+    if route:
+        provider, base = route
+        if ((cfg.get("provider") or RESPONSES) != provider or cfg.get("gateway")
+                or str(cfg.get("api_base") or "").rstrip("/") != base):
+            return f"{cfg['auth']} authentication requires {provider} at {base} (no gateway)."
+    return None
 
 
 class StreamFailure(Exception):
@@ -100,7 +112,8 @@ def iter_sse(lines: Any) -> Iterator[tuple[str | None, str]]:
         yield event, "\n".join(data)
 
 
-def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | None = None) -> dict[str, Any]:
+def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | None = None, *,
+                codex: bool = False) -> dict[str, Any]:
     """Assemble a streamed Responses API call into the response object a non-streamed call returns.
     Output items come from `response.output_item.done` (complete items, including encrypted reasoning); the final
     `response.completed` (or `response.incomplete`) supplies status and usage. Anything else is a failure."""
@@ -113,6 +126,11 @@ def read_stream(lines: Any, listener: Callable[[str, dict[str, Any]], Any] | Non
         except json.JSONDecodeError:
             continue
         kind = d.get("type") or event or ""
+        if codex and kind == "response.done":
+            final = d.get("response")
+            if isinstance(final, dict):
+                final.setdefault("status", "completed")
+                kind = "response." + str(final["status"])
         if listener:
             listener(kind, d)
         if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
@@ -328,7 +346,8 @@ class Responses:
 
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
         cfg = agent.cfg
-        body = self.body(agent, kind == "chatgpt")
+        codex = kind == "codex"
+        body = self.body(agent, kind in ("chatgpt", "codex"))
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -338,7 +357,15 @@ class Responses:
             headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         agent.sending(body, "input")
-        if self.steerable(agent):
+        if codex:
+            if url != CODEX_BASE + "/responses" or not token:
+                raise _auth.NeedLogin("Codex credentials can only be sent to the official Codex endpoint.")
+            headers.update({"chatgpt-account-id": _auth.codex_account_id(token), "originator": "freehand",
+                            "OpenAI-Beta": "responses=experimental", "Accept": "text/event-stream"})
+            if "session_id" in headers:
+                headers["session-id"] = headers.pop("session_id")
+                headers["x-client-request-id"] = headers["session-id"]
+        elif self.steerable(agent):
             ws = _wsclient()
             try:
                 return self.send_ws(agent, url, headers, body)
@@ -352,7 +379,9 @@ class Responses:
                 agent.fallback_http(f"WebSocket connection failed ({exc}).")
         agent._last_transport = "http"
         agent._response_started = False
-        out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream))
+        reader = lambda resp: read_stream(resp, agent._on_stream, codex=codex)  # noqa: E731
+        out = (_post(agent, url, headers, body, reader, allow_redirects=False) if codex
+               else _post(agent, url, headers, body, reader))
         # read_stream returns only a completed or incomplete response; a service that ignored "stream" (or a JSON
         # route) answers with one object, which must be one too.
         return check_json_reply(out, lambda d: d.get("status") in ("completed", "incomplete")
@@ -620,7 +649,7 @@ class _StallWatch:
             raise self.error() from None
 
 
-def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
+def _abortable_opener(tracker: _SocketTracker, allow_redirects: bool = True) -> urllib.request.OpenerDirector:
     def wrap_create(orig: Any) -> Any:
         def create(*args: Any, **kwargs: Any) -> Any:
             return tracker.track(orig(*args, **kwargs))
@@ -647,7 +676,12 @@ def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
-    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler())
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    handlers = [] if allow_redirects else [_NoRedirect()]
+    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler(), *handlers)
 
 
 class _TrackedNetStream:
@@ -690,14 +724,15 @@ def _hook_httpx_sockets(client: Any, tracker: _SocketTracker) -> None:
         backend.connect_tcp = connect_tcp
 
 
-def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any) -> dict[str, Any]:
+def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any, *,
+          allow_redirects: bool = True) -> dict[str, Any]:
     """POST a JSON body; read a stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers=headers)
     if not req.has_header("User-agent"):
         req.add_header("User-Agent", agent.user_agent)
     try:
         with _SocketTracker(agent) as tracker:
-            with _abortable_opener(tracker).open(req, timeout=response_timeout(agent)) as resp:
+            with _abortable_opener(tracker, allow_redirects).open(req, timeout=response_timeout(agent)) as resp:
                 agent._response_started = True
                 agent._resp = resp
                 try:

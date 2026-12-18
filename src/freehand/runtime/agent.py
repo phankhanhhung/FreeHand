@@ -1112,10 +1112,15 @@ class Agent:
 
     # ---- model ------------------------------------------------------------------------------------------------------ #
     def credentials(self, force_refresh: bool = False) -> tuple[str | None, str]:
-        """The secret for the next call and which credential it is: "chatgpt", "google", "api_key" or "none"."""
+        """The secret for the next call and which credential it is (some providers resolve their own)."""
+        problem = _providers.account_route_problem(self.cfg)
+        if problem:
+            raise _auth.NeedLogin(problem)
         if self.provider.name == _providers.COPILOT:
             return None, "copilot"
         mode = str(self.cfg.get("auth") or "auto")
+        if mode == "codex":
+            return _auth.Store().codex_token(force_refresh), mode
         if mode == "google":
             return _auth.google_token(force_refresh), "google"
         if plan_signs(self.cfg):
@@ -1241,6 +1246,8 @@ class Agent:
         status = exc.status
         if status == 0:
             return f"No answer from {host}{retried}: {detail}"
+        if status == 401 and self.meta.get("auth") == "codex":
+            return "Codex sign-in expired. Open Settings → Models → OpenAI Codex."
         if status == 401 and self.provider.name == _providers.COPILOT:
             return "GitHub Copilot sign-in was not accepted. Run `freehand login copilot` to sign in again."
         if status == 401:
@@ -1302,7 +1309,7 @@ class Agent:
             except _providers.HTTPStatusError as exc:
                 self._check_cancel()
                 last = ModelError(exc.status, exc.body)
-                if exc.status == 401 and kind in ("chatgpt", "google") and not refreshed:
+                if exc.status == 401 and kind in ("chatgpt", "codex", "google") and not refreshed:
                     refreshed = force_refresh = True
                     continue
                 if last.code in NON_RETRYABLE_CODES:

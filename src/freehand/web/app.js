@@ -4415,7 +4415,8 @@ async function send(mode = "steer") {
   if (!view.session && view.overview && view.overview.ready === false) {
     notice(NEEDS_MODEL);
     $("notice").firstChild.dataset.needsModel = "";  // the language of the page may change its words
-    connect("chatgpt");
+    const service = { "OpenAI Codex": "codex" }[view.overview.service];
+    connect(service || "chatgpt");
     return;
   }
   // Development windows can load new UI files against an older service that silently ignores mode.
@@ -4480,7 +4481,8 @@ async function send(mode = "steer") {
     view.sentPics = null;
     giveBack();
     notice(err.message);
-    if (/freehand login/.test(err.message)) connect("chatgpt");
+    if (/OpenAI Codex/.test(err.message)) connect("codex");
+    else if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
     view.sending = false;
   }
@@ -5751,8 +5753,8 @@ function brandTile(names, initial) {
 // the brand of a service as the icon catalog names it: ChatGPT is OpenAI's, Anthropic shows Claude's spark (what
 // people know it by), a mainland endpoint its maker's
 // Kimi's coloured mark has a black K lost on a dark page: Moonshot's one-colour mark takes the text's colour
-const serviceBrand = (id) => ({ chatgpt: "openai", anthropic: "claude", kimi: "moonshot", "kimi-cn": "moonshot",
-  vertex: "vertexai" })[id]
+const serviceBrand = (id) => ({ chatgpt: "openai", codex: "openai", anthropic: "claude",
+  kimi: "moonshot", "kimi-cn": "moonshot", vertex: "vertexai" })[id]
   || String(id || "").replace(/-cn$/, "");
 // a service's tile: its brand, with the service named on it for styles that want it
 function serviceTile(id, initial) {

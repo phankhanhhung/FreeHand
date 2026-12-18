@@ -27,6 +27,8 @@ from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
+# Codex has its own catalog; the public OpenAI Models API doesn't accept its credentials.
+CODEX_MODELS = ("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-luna")
 DEFAULT_MODELS = {providers.RESPONSES: DEFAULT_MODEL, providers.ANTHROPIC: "claude-opus-5-5", providers.CHAT: None,
                   providers.COPILOT: "auto"}
 DEFAULT_CATALOG_URL = "https://models.dev/api.json"
@@ -57,6 +59,8 @@ PROJECT_FILES = ("AGENTS.md", "CLAUDE.md")     # per directory, the first that e
 # Built-in service presets for `freehand login <service>` (label, provider, api_key_env, api_base, default_model).
 SERVICES: dict[str, dict[str, Any]] = {
     "openai": {"label": "OpenAI", "provider": providers.RESPONSES, "api_key_env": "OPENAI_API_KEY"},
+    "codex": {"label": "OpenAI Codex", "provider": providers.RESPONSES, "auth": "codex",
+              "api_base": providers.CODEX_BASE, "model": CODEX_MODELS[0]},
     "anthropic": {"label": "Anthropic", "provider": providers.ANTHROPIC, "api_key_env": "ANTHROPIC_API_KEY"},
     "openrouter": {"label": "OpenRouter", "provider": providers.CHAT, "api_key_env": "OPENROUTER_API_KEY",
                    "api_base": "https://openrouter.ai/api/v1", "model": "anthropic/claude-opus-5.5"},
@@ -389,11 +393,22 @@ def set_default_provider(name: str, extra: dict[str, Any] | None = None) -> list
         return dropped
 
 
+def account_problem(cfg: dict[str, Any]) -> str | None:
+    problem = providers.account_route_problem(cfg)
+    if problem:
+        return problem
+    if cfg.get("auth") == "codex" and not auth.Store().has_codex():
+        return "Not signed in to Codex. Open Settings → Models → OpenAI Codex."
+    return None
+
+
 def credentials_problem(cfg: dict[str, Any]) -> str | None:
     """Why a session with this config has nothing to sign its requests with, in words for the person. None when it
     has, and for any service but the two public ones: a gateway or a local server may need no key at all."""
     name = str(cfg.get("provider") or providers.RESPONSES)
     prov = providers.get(name)
+    if cfg.get("auth") in providers.ACCOUNT_ROUTES:
+        return account_problem(cfg)
     if name == providers.COPILOT:
         from freehand.runtime import copilot
         if not copilot.available():
