@@ -169,3 +169,5 @@ def register(sub: Any) -> None:
         action.add_argument('--doc', required=True)
     from freehand import document_focus
     document_focus.register(actions)
+    from freehand import document_effect
+    document_effect.register(actions)

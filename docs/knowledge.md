@@ -738,3 +738,44 @@ Refusal, a provider error or an invalid quote leaves the K input open. A found q
 adapter for natural-language queries. It asks for normal K confirmation, not evidence review. For an explicitly
 chosen remote connection, `kf nl --allow-remote` authorizes sending the question and domain vocabulary. Do not
 put private source excerpts into that interface. The commands do not silently reuse the agent's active route.
+
+### Phase 8.4: authority and effectiveness under the pinned D1 contract
+
+`freehand document effect` is a read-only evaluation for one unit-price correspondence pair under the reviewed
+D1 contract profile. It requires the exact original D1 contract, two replayable D-IRs and a selected reply.
+It is not a general contract parser or a legal opinion. Screen observations (including a nonmatching display
+name, listed domain or subject-only reply) are not silently promoted to premises. It never invokes an LLM.
+
+```bash
+freehand document effect letters.txt --doc letters --ir letters.json --line 1:9870 \
+  --rules contract.txt --rules-doc contract --rules-ir contract.json --out preview.json
+```
+
+Copy `template` to a separate review-plan JSON. Its `binding` pins the verified documents, profile, and the
+selected request/reply. You can add one distinct supporting source (`--support FILE --support-doc ID
+--support-ir IR`); include it in both the preview and evaluation. Each `evidence` array contains objects
+`{"doc":"ID","block":"1:7","quote":"exact source text"}`. The command verifies source and quote, not that your
+interpretation is true. Use those same options with `--plan plan.json --evaluate --out result.json` only after
+reviewing the cited facts. Omitting `--plan` but including `--evaluate` tests the open case with no reviewed inputs.
+No registry or source is changed.
+
+- `request` and `reply` contain reviewed alternative paths to authority for the particular act and person.
+  Each path can carry `identity` (the actor is this holder), `recognized` (the appointment or delegation is
+  effective for authority under D1 clause 1.4), `scopes` (e.g. `["unit_price"]` or `["quantity"]`), `start`, `until`
+  (exclusive end), `open_end`, `revocations_complete`, `revocations` (objects with `at` and `evidence`), and
+  `evidence`. A revocation must concern that very path/scope. Use `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` on the same
+  reviewed clock; date-only boundaries do not choose a time within the day. Do not put speculative or late
+  authority into an earlier act. Leave unsupported fields absent, not false. `requestComplete`/`replyComplete`
+  are reviewed closure judgments for that side: only if true can failure of all candidates refute authority.
+- Each `facts` entry is `{ "input": "...", "value": true, "evidence": [...] }`. For email, review
+  `oppositeParties`, `emailTerms` (same sufficiently specified change), `emailChannel` and `replyAssent`.
+  For minutes, review `minutesSame` (same change), `minutesFinal`, `minutesA` and `minutesB` (signatures of the
+  two qualified representatives). A negative judgment about a route must cover the selected agreement and
+  alternatives, not just an unsuccessful search or one unrelated minutes document.
+- `increaseVnd` takes a reviewed integer increase for that agreement; the evaluator does not infer it from
+  loose amounts. `directorEmail` asks whether the Director approved **this** agreement by email. At exactly
+  300,000,000 VND the extra gate passes; above it the outcome depends on that approval (D1 clause 1.5).
+- In K the two forms in clause 2.2 are alternatives, then clause 1.5 is a separate requirement. A failed email
+  route alone cannot refute effectiveness. Conflicting reviewed values for one input stop before K and are
+  reported with both citations. The report includes the local K model, `used_premises`, evidence mappings,
+  and open inputs. Results apply only to the explicitly reviewed inputs, not the entire dispute.
