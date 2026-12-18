@@ -1,0 +1,207 @@
+"""Source-pinned K drafts never publish bindings or carry author decisions across source changes."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from freehand import cli, knowledge_compile as compiler
+from test_efficiency import tiny_pdf
+
+
+SOURCE = 'Panel: Count = 40\n| Record A | Minimum | 50 |\nNếu Count < Minimum thì Eligible = false.\nOther guidance.\n'
+TERMS = dict(entities=[dict(id='a', type='Pilot', label='Panel', aliases=['Record A'])], concepts=[
+    dict(id=k, type='Pilot', label=k.title(), property=k) for k in ('count', 'minimum', 'eligible')])
+TYPES = {'@count': 'Int', '@minimum': 'Int', '@eligible': 'Bool'}
+
+
+def read(f):
+    return json.loads(f.read_text(encoding='utf-8'))
+
+
+def write(f, data):
+    f.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    return f
+
+
+def rows(folder):
+    return [json.loads(line) for line in (folder / 'blocks.jsonl').read_text(encoding='utf-8').splitlines()]
+
+
+@pytest.fixture
+def reg(tmp_path, capsys):
+    def run(*args, ns='case', error='', code=0):
+        argv = ['knowledge', '--db', str(tmp_path / 'db'), '--namespace', ns, *map(str, args)]
+        rc = cli.main(argv)
+        out, err = capsys.readouterr()
+        if error:
+            assert rc == 1 and not out and error in err, (argv, out, err)
+            return
+        assert rc == code and not err, (argv, rc, out, err)
+        return json.loads(out)
+    return run
+
+
+@pytest.fixture
+def build(tmp_path, reg):
+    source = tmp_path / 'record.txt'
+    source.write_text(SOURCE, encoding='utf-8')
+
+    def run(out, *args, **opts):
+        return reg('compile', source, '--doc', 'record', '--module', 'screen', '--out', tmp_path / out, *args, **opts)
+    return run
+
+
+@pytest.fixture
+def plan(build, tmp_path):
+    assert build('scan')['validation'] == 'no_k'
+    spec = dict(read(tmp_path / 'scan/plan.json'), **TERMS, types=TYPES, blocks={'1:4': {'nonformal': 'comment'}})
+    return write(tmp_path / 'plan.json', spec)
+
+
+@pytest.fixture
+def runner(monkeypatch):
+    # Exercise the CLI boundary without requiring a sibling kfoundation checkout in the harness CI.
+    calls = []
+
+    def run(argv, *, cwd, **opts):
+        step = next(s for s in argv if s in ('quotes', 'fill', 'check'))
+        calls.append(step)
+        assert '--trust' not in argv and '--db' not in argv
+        if step == 'quotes':
+            assert Path(argv[-1]).is_file()
+        if step == 'fill':
+            (cwd / 'draft.k').write_text('module draft\nimport screen\n', encoding='utf-8')
+        return subprocess.CompletedProcess(argv, 0, 'OK', '')
+
+    monkeypatch.setattr(compiler.subprocess, 'run', run)
+    return calls
+
+
+def test_emit_reviewable_bundle(tmp_path, build, plan, runner):
+    r = build('draft', '--plan', plan, '--ask', 'a.eligible')
+    assert runner == ['quotes', 'fill', 'check'] and r['validation'] == 'checked'
+    assert r['coverage'] == {'proposed': 3, 'nonformal': 1} and not r['published']
+    assert r['laws'] == 1 and r['fact_sources'] == 2 and r['reused_links'] == 0
+    out = Path(r['out'])
+    assert 'has count: Int fixed' in (out / 'screen.k').read_text()
+    links = read(out / 'manifest.json')['documents'][0]['links']
+    assert [f['entity'] for f in links[:2]] == ['@a', '@a']
+    law = links[2]['declaration'].split('/')[1]
+    assert f'law {law}\n  for every x: Pilot\n  given x.count < x.minimum\n  states x.eligible = false' in (
+        out / 'draft.k').read_text()
+    assert [b['id'] for b in rows(out)] == ['1:1', '1:2', '1:3', '1:4']
+    assert not (tmp_path / 'db').exists()
+    build('draft', '--plan', plan, error='new output')
+
+
+@pytest.mark.parametrize('update,error', [
+    ({'sha256': 'wrong'}, 'must match'), ({'namespace': 'other'}, 'must match'),
+    ({'doc': 'other'}, 'must match'), ({'module': 'other'}, 'must match'),
+    ({'blocks': {'2:1': {'nonformal': 'heading'}}}, 'missing block'),
+    ({'blocks': {'1:1': {'facts': [dict(entity='@a', concept='@count', value='4')]}}}, 'literal 4'),
+    ({'blocks': {'1:3': {'laws': [dict(when=[['@count', '<', '99']], then=['@eligible', '=', 'false'])]}}},
+     'literal 99'),
+    ({'blocks': {'1:3': {'laws': [dict(when=[['@count', 'or', '0']], then=['@eligible', '=', 'false'])]}}},
+     'Unknown operator'),
+    ({'blocks': {'1:1': {'raw_k': 'unparsed'}}}, 'Unknown field'),
+    ({'types': {'@count': 'Unknown'}}, 'Real'),
+])
+def test_invalid_annotations_leave_no_output(build, plan, tmp_path, update, error):
+    write(plan, dict(read(plan), **update))
+    build('invalid', '--plan', plan, error=error)
+    assert not (tmp_path / 'invalid').exists() and not (tmp_path / 'db').exists()
+
+
+def test_deltas_rebind_names_and_never_reuse_annotations(tmp_path, build, reg, plan, runner):
+    build('first', '--plan', plan)
+    # Registry acquires a homonym after the first build. A cached parse must not freeze the old entity ID.
+    terms = dict(TERMS, entities=TERMS['entities'] + [dict(id='b', type='Pilot', label='Panel')])
+    reg('apply', write(tmp_path / 'terms.json', dict(module='screen', **terms)))
+    (tmp_path / 'record.txt').write_text(SOURCE.replace('50', '60') + 'New note\n', encoding='utf-8')
+    build('invalid', '--plan', plan, error='must match')
+    r = build('second', '--previous', tmp_path / 'first')
+    assert r['delta'] == dict(unchanged=3, modified=1, new=1, reused_parse=2, removed=0)
+    blocks = rows(Path(r['out']))
+    assert 'Ambiguous' in blocks[0]['reason'] and blocks[1]['links'][0]['value'] == '60'
+    assert blocks[3]['status'] == 'pending' and blocks[4]['status'] == 'pending'
+    assert build('wrong-ns', '--previous', tmp_path / 'first', ns='other', error='Previous build') is None
+
+
+def test_current_citations_round_trip_then_do_not_transfer_to_changed_source(tmp_path, build, reg, runner):
+    source = tmp_path / 'record.txt'
+    source.write_text('Reported figure: 40.\nDefinition of a count.', encoding='utf-8')
+    doc = dict(id='record', path=source.name, symbols={'p': '@a'}, links=[
+        dict(page=1, symbol='p', concept='@count', quote='Reported figure: 40.', value='40'),
+        dict(page=1, concept='@count', quote='Definition of a count.', signature=dict(measure='observations'))])
+    reg('apply', write(tmp_path / 'manifest.json', dict(module='screen', **TERMS, documents=[doc])))
+    before = (tmp_path / 'db').read_bytes()
+    first = build('first')
+    assert first['reused_links'] == 2 and first['coverage'] == dict(registered_quote=2)
+    assert reg('apply', tmp_path / 'first/manifest.json', '--dry-run')['documents'][0]['unchanged']
+    source.write_text('Definition changed.', encoding='utf-8')
+    second = build('second', '--previous', tmp_path / 'first')
+    assert second['changed'] and second['reused_links'] == second['fact_sources'] == 0
+    assert second['validation'] == 'no_k' and second['delta'] == dict(modified=1, removed=1)
+    new_doc, = read(tmp_path / 'second/manifest.json')['documents']
+    assert not new_doc['links'] and 'replaces' not in new_doc
+    assert len(read(tmp_path / 'second/prior-links.json')) == 2 and (tmp_path / 'db').read_bytes() == before
+
+
+def test_revised_source_cannot_use_its_own_previous_alias(tmp_path, build, reg, runner):
+    source = tmp_path / 'record.txt'
+    source.write_text('Panel is Team X.\nTeam X: Count = 40', encoding='utf-8')
+    doc = dict(id='record', path=source.name, links=[])
+    reg('apply', write(tmp_path / 'manifest.json', dict(module='screen', **TERMS, documents=[doc])))
+    reg('propose', '--doc', 'record', '--entity', '@a', '--alias', 'Team X', '--quote', 'Panel is Team X.',
+        '--page', 1, '--actor', 'author', '--reason', 'test')
+    reg('review', 1, 'accept', '--version', 1, '--actor', 'reviewer', '--reason', 'test')
+    assert build('first')['fact_sources'] == 1
+    before = (tmp_path / 'db').read_bytes()
+    source.write_text('A different panel.\nTeam X: Count = 40', encoding='utf-8')
+    second = build('second', '--previous', tmp_path / 'first')
+    assert second['validation'] == 'no_k' and second['fact_sources'] == 0
+    assert 'Unknown entity' in rows(tmp_path / 'second')[1]['reason']
+    assert (tmp_path / 'db').read_bytes() == before
+
+
+def test_reports_validation_failure_and_keeps_diagnostics(tmp_path, build, plan):
+    result = build('failed', '--plan', plan, '--kf', tmp_path / 'missing-kf', code=1)
+    assert result['validation'] == 'failed' and not result['published']
+    step, = read(tmp_path / 'failed/report.json')['checks']
+    assert step['step'] == 'quotes' and step['error']
+    assert not (tmp_path / 'failed/draft.k').exists() and not (tmp_path / 'db').exists()
+
+
+def test_pdf_blocks_use_physical_page_and_exact_hash(tmp_path, reg):
+    source = tmp_path / 'file.pdf'
+    source.write_bytes(tiny_pdf())
+    out = tmp_path / 'out'
+    result = reg('compile', source, '--module', 'policy', '--doc', 'pdf', '--out', out)
+    assert result['pages'] == 1 and result['sha256'] == hashlib.sha256(source.read_bytes()).hexdigest()
+    block, = rows(out)
+    assert block['id'] == '1:1' and block['text'] == 'Freehand indexed' and block['status'] == 'pending'
+
+
+@pytest.mark.skipif(not os.environ.get('FREEHAND_TEST_KF'), reason='set FREEHAND_TEST_KF to a local kf executable')
+def test_real_kf_checks_and_exposes_conflict(tmp_path, build, plan):
+    kf = os.environ['FREEHAND_TEST_KF']
+    r = build('valid', '--plan', plan, '--kf', kf, '--ask', 'a.eligible')
+    assert r['validation'] == 'checked'
+    source = tmp_path / 'record.txt'
+    source.write_text(SOURCE + 'Panel: Count = 41\n', encoding='utf-8')
+    write(plan, dict(read(plan), sha256=hashlib.sha256(source.read_bytes()).hexdigest()))
+    r = build('conflict', '--plan', plan, '--kf', kf, code=1)
+    assert r['validation'] == 'failed'
+    last = read(tmp_path / 'conflict/report.json')['checks'][-1]
+    assert last['step'] == 'fill' and last['exit_code'] == 1 and '41' in last['message'] and '40' in last['message']
+
+
+def test_project_citations_onto_lines_only_if_unambiguous():
+    blocks = compiler.blocks(3, 'Title\nKnown result\non two lines.\nTitle')
+    links = [dict(page=3, quote='Title'), dict(page=3, quote='RESULT on TWO')]
+    assert compiler.locate(blocks, links) == {'3:2': [links[1]], '3:3': [links[1]]}
+    with pytest.raises(ValueError, match='physical page 3'):
+        compiler.locate(blocks, [dict(page=3, quote='absent')])

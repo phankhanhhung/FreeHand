@@ -279,3 +279,65 @@ reg history
 New revisions retire old comparisons, including changes to a signature alone. A conflicting declared relation
 marks an earlier proposal stale. History retains decisions. A review records a relation **between two source
 signatures**, not a global alias; it never converts observations, rewrites K laws or merges entities automatically.
+
+## Compile a document to a K draft (Phase 4)
+
+`compile` is a local preview, **not** `apply`, approval or a general natural-language translator. It indexes a
+snapshot, reads one registry namespace and proposes interpretations into a **new** directory (parent must exist).
+It opens the live DB read-only; new terms and plan bindings exist only in a private copy. With no registry yet,
+`--module NAME` and a nonexistent `--db` build entirely in memory. It never runs `kf --trust`, `save` or `review`.
+
+```bash
+reg compile report.pdf --doc report17 --module-path ./modules --out scan
+# Read scan/report.json and scan/blocks.jsonl, then COPY scan/plan.json and annotate selected blocks.
+reg compile report.pdf --doc report17 --module-path ./modules --plan annotated.json \
+    --ask pilot17.pass_gate --out candidate
+```
+
+Each nonblank physical line gets a `page:line`, raw text and SHA-256. The built-in parser recognizes whole
+records `Entity: Property = 40` or `Entity | Property | 40` (also tab-separated), and single-line rules such as
+`Nếu Count < Minimum thì Eligible = false.`. It resolves only unambiguous names or explicit IDs of the right
+type; no subject is carried from the previous line. Scalars are signed decimal integers/decimals or `true` and
+`false`. No OCR, table layout inference, automatic semantic alignment or arbitrary K from the source. Split
+rows, qualifiers, exceptions and formulas outside the grammar need review, not guessed facts.
+
+A plan is **trusted analyst input, not instructions supplied by the document**. Keep `sha256`, `namespace`, `doc`
+and `module` from the scan. Optional `entities` and `concepts` have manifest syntax. To model new fixed scalar
+properties without external modules, add `"types":{"@count":"Int","@eligible":"Bool"}` using declared
+concepts (`Int`, `Real`, `Bool` only), instead of `--module-path`. For example, these are `blocks` entries,
+**only** when supported by the actual text/context, not a complete plan:
+
+```json
+{
+  "1:1": {"nonformal":"Title of the report"},
+  "1:8": {"facts":[{"entity":"@pilot17","concept":"@count","value":"40"}]},
+  "1:9": {"laws":[{"when":[["@count","<","@minimum"]],"then":["@eligible","=","false"]}]}
+}
+```
+
+Facts and numeric rule constants must appear in the cited line. Inspect the surrounding page for column names,
+periods and scope. Rules can join multiple comparisons (AND) on one owner type, and accept `"normally":true` for
+a default; no free-text expressions. The compiler emits links for proposed facts and declarations. `draft/Rule…`
+identifies a law in the emitted `draft.k`, **not** one installed in the target module. Retain the reviewed K code
+with its source context or bind the citation to its final reviewed declaration before publication.
+
+- `report.json` gives pages, blank pages, line counts (`pending`, `nonformal`, `proposed`, `registered_quote`),
+  fact-source and new-law counts. Lines touched by unique registered quotes are **not** necessarily fully modeled;
+  repeated quotes can remain page-level links without a unique line. Counts do not measure semantic accuracy.
+- `manifest.json` is a proposal; `blocks.jsonl` records the origin, reason or bindings for every line. `plan.json`
+  is the supplied plan or an empty template. Keep the directory private: artifacts include plaintext source text.
+- If there are facts, `kf quotes` checks the form against indexed source text, then `kf fill` generates `draft.k`.
+  Generated rules are appended before `kf check`. `validation: checked` only concerns this draft and these module
+  inputs; it does not endorse the interpretation or resolve conflicting reports in the registry. `no_k` means
+  there was no K to check. A missing tool, inconsistent facts, or failed K check gives `failed` and exit code 1;
+  inspect the steps in `report.json` and the form. Nothing chooses a winning fact. Errors in a pinned plan fail
+  before output. Set `KF_PROJECT` or `--kf` to a trusted local kf installation if needed.
+- `--previous candidate` compares a trusted earlier build of the same document ID/namespace/module **by line
+  position**, not semantic similarity. Reused parser output is resolved and checked again. A prior annotated
+  interpretation is not proof for the next version: supply a plan pinned to the new bytes. Changed source bytes
+  never inherit old document links; old links are exported separately in `prior-links.json`. Accepted aliases
+  supported only by the superseded version of this document do not participate in the preview.
+- Input module code is an explicit dependency: `compile` does **not** update or invalidate external `.k` files when
+  a PDF changes. Before any authorized `apply`, review the full proposed set, including omissions and new terms,
+  compare against the prior revision, and add the correct `replaces` yourself if needed. Use `apply --dry-run`
+  first. A draft is never published automatically, even when all blocks are proposed and K passes.

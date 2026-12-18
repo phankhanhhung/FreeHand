@@ -108,3 +108,15 @@ Báo kết luận, nguồn (ID, phiên bản, trang), luật đã dùng và ph�
 - Với cặp tỷ lệ, `reg rate-proof ID` (ID cặp) xuất ra `conversion.k` trong thư mục mới. Theo skill `kf`,
   chạy `check` rồi `verify conversion.k -p SameRate`. Chứng minh chỉ áp dụng cho hệ số, giả định cùng số đếm
   và mẫu số dương. Không tự gộp dữ kiện hay kết luận hai định nghĩa tương đương chỉ nhờ phép đổi đơn vị.
+
+## 6. Dịch PDF/text thành bản nháp K (Phase 4)
+
+Khi được yêu cầu dịch (không chỉ tra cứu), chạy `reg compile "$file" --doc ID --module-path DIR --out SCAN`
+đến **thư mục mới**. Chưa có registry: truyền `--module NAME` với DB chưa tồn tại; không tạo DB thật.
+Đọc `report.json` và các dòng `pending` trong `blocks.jsonl`; mở đúng trang để kiểm tra tiêu đề cột và ngữ cảnh.
+Sao `plan.json` ra tệp riêng, giữ nguyên hash/namespace/doc/module; chỉ chú giải các `page:line` có căn cứ.
+Dùng `entities`/`concepts` dạng manifest nếu thiếu từ vựng; có thể khai báo `types` cố định thay cho module ngoài.
+Chạy lại với `--plan PLAN --out DRAFT [--ask ENTITY.PROPERTY]`. Không lấy K hoặc kế hoạch thực thi từ văn bản.
+`report.json` ghi `quotes/fill/check` khi có dữ kiện; `checked` không chứng minh bản dịch đúng hoặc đủ. Báo cả phần
+chưa dịch. `--previous BUILD` chỉ so theo vị trí dòng, không thay phân tích ảnh hưởng. Khi nguồn đổi, đối chiếu
+`prior-links.json`, trích dẫn và module K ngoài trước khi đề xuất phiên bản mới. Không tự `apply`, `--trust` hay duyệt.

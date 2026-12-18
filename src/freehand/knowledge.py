@@ -175,7 +175,7 @@ def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
     return dict(doc=doc, revision=rev, sha256=digest, links=len(links), unchanged=same)
 
 
-def apply(db: sqlite3.Connection, manifest: Path) -> dict:
+def read_manifest(manifest: Path) -> dict:
     def unique_fields(pairs: list[tuple]) -> dict:
         result = {}
         for key, val in pairs:
@@ -185,6 +185,13 @@ def apply(db: sqlite3.Connection, manifest: Path) -> dict:
         return result
 
     data = json.loads(manifest.read_text(encoding='utf-8'), object_pairs_hook=unique_fields)
+    if not isinstance(data, dict):
+        raise ValueError('Expected a JSON object.')
+    return data
+
+
+def apply(db: sqlite3.Connection, manifest: Path) -> dict:
+    data = read_manifest(manifest)
     check_keys(data, 'module entities concepts relations documents')
     module = text(data.get('module'), 'module', QUALIFIED)
     mark = db.total_changes
@@ -242,14 +249,18 @@ def form(db: sqlite3.Connection, module: str, args: argparse.Namespace) -> str:
     rows = find(db, args, facts=True)
     if not rows:
         raise ValueError('No matching facts in current document revisions')
-    lines = [f'module: {module}', 'kich-ban: ' + text(args.scenario, 'scenario', NAME)]
+    return render_form(rows, module, args.scenario, args.ask)
+
+
+def render_form(rows: list[dict], module: str, scenario: str, asks: list[str]) -> str:
+    lines = [f'module: {module}', 'kich-ban: ' + text(scenario, 'scenario', NAME)]
     entities = {r['entity']: r['k_type'] for r in rows}
     for key, typ in sorted(entities.items()):
         lines.append(f'let {key}: {typ}')
     for r in rows:
         lines.append(f"{r['entity']}.{r['property']} = {r['value']} -- {r['doc']}@{r['revision']} "
                      f"p.{r['page']} sha256:{r['sha256']} \"{r['quote']}\"")
-    for question in args.ask:
+    for question in asks:
         if text(question, 'question', rf'{NAME}\.{NAME}').split('.')[0] not in entities:
             raise ValueError(f'Unknown entity in question: {question}')
         lines.append(f'hoi: {question}')
@@ -402,6 +413,8 @@ def run(args: argparse.Namespace) -> int:
         if not 1 <= getattr(args, 'limit', 20) <= 100 or getattr(args, 'offset', 0) < 0:
             raise ValueError('Use a limit from 1 to 100 and a nonnegative offset')
         uri = args.db.absolute().as_uri() + ('?mode=rw' if writing else '?mode=ro')
+        if args.operation == 'compile' and args.module and not args.db.exists():
+            uri = ':memory:'
         if args.operation == 'apply' and not args.db.exists():
             if args.dry_run:
                 uri = ':memory:'
@@ -412,7 +425,12 @@ def run(args: argparse.Namespace) -> int:
             db.execute('PRAGMA foreign_keys=ON')
             db.execute('BEGIN IMMEDIATE' if writing else 'BEGIN')
             version = store.schema_version(db)
-            if args.operation in ('migrate', 'snapshot'):
+            if args.operation == 'compile':
+                from freehand import knowledge_compile
+                if version == 1:
+                    raise ValueError('Compile with a v2 registry: migrate --output NEW_DB first')
+                output = knowledge_compile.compile_file(db, args)
+            elif args.operation in ('migrate', 'snapshot'):
                 output = store.copy_registry(db, args.output, namespace, migrate=args.operation == 'migrate')
             else:
                 if not version:
@@ -431,15 +449,18 @@ def run(args: argparse.Namespace) -> int:
         print(f'knowledge: {exc}', file=sys.stderr)
         return 1
     print(output if isinstance(output, str) else json.dumps(output, ensure_ascii=False))
-    return 0
+    return int(args.operation == 'compile' and output['validation'] == 'failed')
 
 
 def register(sub: Any) -> None:
+    from freehand import knowledge_compile
+
     cmd = sub.add_parser('knowledge', help='link document citations to stable entities, concepts and K facts')
     cmd.add_argument('--db', type=Path, required=True, help='dedicated local registry, not a kf or artifact database')
     cmd.add_argument('--namespace', default='default', help='isolated K module and entity scope')
     cmd.set_defaults(func=run)
     actions = cmd.add_subparsers(dest='operation', required=True)
+    knowledge_compile.register(actions)
     actions.add_parser('namespaces', help='list isolated namespaces and K modules')
     history = actions.add_parser('history', help='show changes and decision history in this namespace')
     for name, detail in [('migrate', 'copy a v1 registry to a new v2 file'),
