@@ -174,7 +174,7 @@ def require_literal(quote: str, value: str) -> None:
 def fact(db: sqlite3.Connection, row: dict, data: dict) -> dict:
     registry.check_keys(data, 'entity concept value')
     value = registry.text(data.get('value'), 'literal', LITERAL)
-    quote = ' '.join(row['text'].split())
+    quote = ' '.join((row.get('quote_context', '') + ' ' + row['text']).split())
     require_literal(quote, value)
     entity = match(db, 'entity', registry.text(data.get('entity'), 'entity'))
     concept = match(db, 'concept', registry.text(data.get('concept'), 'concept'))
@@ -239,11 +239,14 @@ def interpret(db: sqlite3.Connection, row: dict, spec: dict, scope_key: str) -> 
     return links, rules
 
 
-def load_plan(path: Path | None, identity: dict) -> dict:
+def load_plan(path: Path | None, identity: dict, ir_digest: str | None = None) -> dict:
     if not path:
         return {}
     plan = registry.read_manifest(path)
-    registry.check_keys(plan, 'module namespace doc sha256 entities concepts types blocks')
+    fields = 'module namespace doc sha256 entities concepts types blocks'
+    registry.check_keys(plan, fields + (' ir_sha256' if ir_digest else ''))
+    if ir_digest and plan.get('ir_sha256') != ir_digest:
+        raise ValueError('Plan must match the verified D-IR fingerprint (ir_sha256)')
     if any(plan.get(key) != value for key, value in identity.items()):
         raise ValueError('Plan must match document SHA-256, doc ID, module and namespace')
     if not isinstance(plan.get('blocks', {}), dict):
@@ -351,7 +354,16 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
     with artifacts.open_index(source) as (index, digest, _):
         identity = dict(sha256=digest, namespace=args.namespace, doc=doc, module=module)
         scope_key = json.dumps([args.namespace, doc, module])
-        plan = load_plan(args.plan, identity)
+        projection, ir_digest = None, None
+        if args.ir:
+            from freehand import document_ir, document_bindings
+            ir_source = document_ir.identity(doc, args.namespace, digest)
+            ir = document_ir.validate(index, ir_source, args.ir)
+            ir_digest = document_ir.fingerprint(ir)
+            projection = document_bindings.Projection(ir)
+        plan = load_plan(args.plan, identity, ir_digest)
+        if projection and not plan:
+            plan = dict(identity, ir_sha256=ir_digest, blocks={})
         old = previous(args.previous, identity)
         supplied = plan.get('blocks', {}).copy()
         manifest = dict(module=module)
@@ -372,7 +384,7 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
                        "AND revision=? AND status='accepted'", (doc, current['revision']))
         # A trace link is not the body of a draft law. Rebuild these from this source or a pinned plan.
         links = [r for r in registered if 'value' in r or 'signature' in r
-                 or not r.get('declaration', '').startswith('draft/')] if same else []
+                 or not r.get('declaration', '').startswith('draft/')] if same and not projection else []
         reused = len(links)
         by_page = defaultdict(list)
         for link in links:
@@ -405,6 +417,9 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
                         row['origin'] = 'plan'
                         if not isinstance(spec, dict):
                             raise ValueError(f'{key}: expected an interpretation object')
+                    elif projection:
+                        # A prior line parser, cache or registered fact must never bypass an explicit D-IR selection.
+                        row.update(status='pending', origin='document', reason='no D-IR selection')
                     elif key in used:
                         row.update(status='registered_quote', origin='registry')
                     elif unchanged and prior.get('origin') == 'plan':
@@ -421,8 +436,10 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
                         except ValueError as e:
                             row.update(status='pending', reason=str(e))
                     if spec is not None:
-                        row['interpretation'] = spec
                         try:
+                            if projection:
+                                spec = projection.project(row, spec, automatic)
+                            row['interpretation'] = spec
                             new_links, new_rules = interpret(db, row, spec, scope_key)
                         except ValueError as e:
                             if row['origin'] == 'plan':
@@ -463,6 +480,8 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
                       fact_sources=sum('value' in r for r in links), reused_links=reused,
                       prior_revision=current['revision'] if current else None, changed=bool(current and not same),
                       validation=checked['status'], published=False)
+        if projection:
+            result.update(ir_sha256=ir_digest, ir_extractor=ir['extractor'])
         if args.freeze and checked['status'] == 'checked':
             exe = args.kf.absolute() if args.kf else knowledge_impact.LAUNCHER
             result['impact_sha256'] = knowledge_impact.record(db, output, identity, links, exe)
@@ -505,6 +524,7 @@ def register(actions: Any) -> None:
     cmd.add_argument('--module', help='target K module for a new registry (preview in memory)')
     cmd.add_argument('--module-path', type=Path, help='directory containing existing K modules')
     cmd.add_argument('--plan', type=Path, help='trusted, source-pinned JSON annotations')
+    cmd.add_argument('--ir', type=Path, help='revalidate D-IR and use only explicitly mapped observations')
     cmd.add_argument('--freeze', action='store_true', help='capture local K imports and an index for freehand impact')
     cmd.add_argument('--previous', type=Path, help='trusted previous build for line deltas and parse reuse')
     cmd.add_argument('--ask', action='append', default=[], metavar='ENTITY.PROPERTY')

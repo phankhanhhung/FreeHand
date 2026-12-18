@@ -1226,8 +1226,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--api-base", help="API base URL, e.g. https://openrouter.ai/api/v1 for --provider openai-chat")
     parser.add_argument("--api-key-env", help="environment variable that holds the API key")
     sub = parser.add_subparsers(dest="command")
-    from freehand import artifacts, efficiency, knowledge, knowledge_impact
+    from freehand import artifacts, document_ir, efficiency, knowledge, knowledge_impact
     artifacts.register(sub)
+    document_ir.register(sub)
     knowledge.register(sub)
     knowledge_impact.register(sub)
     p = sub.add_parser("profile", help="show measured token, cost, time and tool counters as JSON")

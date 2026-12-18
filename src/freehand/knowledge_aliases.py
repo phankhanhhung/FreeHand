@@ -25,6 +25,12 @@ PARTY_ROLE = re.compile(r'(?:bên [a-z0-9]|nhà thầu|chủ đầu tư|bên gia
 PARTY_END = re.compile(r'[.;]\s+|,\s+(?=theo hợp đồng\b|do [^,;.]{1,70} thuê\b)', re.IGNORECASE)
 EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w{2,}(?!\w)')
 TOKEN = re.compile(r'\w+')
+# A correction or denial is not a positive alias. Do not infer even spelling variants on that line.
+WITHHELD = re.compile(r'\b(?:đính chính|ghi sai|sai sót|thu hồi|rút lại|hủy bỏ|huỷ bỏ|không (?:nên|phải|còn|được)|'
+                      r'chưa phải|nhầm lẫn|ví dụ|dự thảo|not (?:called|known)|revoked)\b', re.I)
+RESERVED = {'USD', 'VND', 'VNĐ', 'EUR', 'JPY', 'GBP', 'CNY', 'ISO', 'IEC', 'TCVN', 'QCVN', 'VAT', 'GTGT'}
+TERM = re.compile(r'\bthuật ngữ\s+[“"]([^”"]{2,100})[”"]\s+(?:được )?dùng để chỉ\s+([^;]{2,200})$', re.I)
+LAYOUT = re.compile(r'\([^()]{2,100}\)\s*[:–—-]$')
 
 
 def simplified(s: str) -> str:
@@ -40,16 +46,29 @@ def endings(s: str):
 
 
 def explicit(line: str):
+    if WITHHELD.search(line):
+        return
+    if term := TERM.search(line):
+        yield artifacts.normalized(term[2].strip(' .')), term[1].strip(), 'definition'
+    left, _, tail = line.rpartition(',')
+    if left and (intro := MARKER.match(tail.lstrip())):
+        alias = tail.lstrip()[intro.end():].strip(' “”."')
+        if (PARTY_ROLE.fullmatch(alias) or SHORT.fullmatch(alias) or
+                re.fullmatch(r'(?:bên|đơn vị|nhà) [\w -]{1,50}', alias, re.I)):
+            if not re.search(r'\b(?:và|hoặc|trong|sẽ|có|phải)\b|\d', alias, re.I):
+                for anchor in endings(left):
+                    yield anchor, alias, 'definition'
     for match in PARENS.finditer(line):
         raw = match[1].strip()
         alias = MARKER.sub('', raw).strip(' \t“”"\'')
         left = line[max(0, match.start() - 240):match.start()]
         right = line[match.end():match.end() + 256].lstrip()
         # Mixed-case roles are meaningful at an explicit party boundary, not in arbitrary parentheses.
-        party_role = PARTY_ROLE.fullmatch(alias) and (right.startswith(':') or ':' in left)
+        boundary = right.startswith((':', '–', '—', '- '))
+        party_role = PARTY_ROLE.fullmatch(alias) and (boundary or ':' in left)
         if not (raw != alias or party_role or (alias.isupper() and SHORT.fullmatch(alias))):
             continue
-        if right.startswith(':'):
+        if boundary:
             # 'Bên giao thầu (CĐT): Công ty ...' names the party on the right.
             # A trailing contract qualifier is not part of the party name. Keep ordinary commas in names.
             party = PARTY_END.split(right[1:], maxsplit=1)[0]
@@ -90,6 +109,20 @@ def one_typo(a: str, b: str) -> bool:
     return a[i + 1:] == b[i:]
 
 
+def evidence_lines(body: str):
+    pos, previous = 0, None
+    for raw in body.splitlines(keepends=True):
+        start, pos = pos, pos + len(raw)
+        line = unicodedata.normalize('NFC', raw.strip())
+        # Wrap only a role header and one adjacent name, never cross a page, paragraph or field boundary.
+        if previous and 0 < len(line) <= 240 and not any(c in line for c in ':()<>|'):
+            offset, head, first = previous
+            yield offset, head + ' ' + line, first + raw, True
+        previous = (start, line, raw) if len(line) <= 240 and LAYOUT.search(line) else None
+        if line:
+            yield start, line, raw, False
+
+
 def scan(index: sqlite3.Connection, names: dict):
     starts = defaultdict(set)
     initials = defaultdict(set)
@@ -105,13 +138,12 @@ def scan(index: sqlite3.Connection, names: dict):
     for name in names:
         by_key[spelling_key(name)].add(name)
     for page, body in index.execute('SELECT page,text FROM pages ORDER BY page'):
-        pos = 0
-        for raw in body.splitlines(keepends=True):
-            start, pos = pos, pos + len(raw)
-            line = unicodedata.normalize('NFC', raw.strip())
+        for start, line, raw, wrapped in evidence_lines(body):
+            if line.startswith('>') or WITHHELD.search(line):
+                continue
             # Bound the cost of pathological single-line sources. Long lines still support explicit definitions.
             hits = set(explicit(line))
-            if len(line) <= 4096:
+            if not wrapped and len(line) <= 4096:
                 tokens = list(TOKEN.finditer(line))
                 for i, token in enumerate(tokens):
                     for name in initials.get(token[0], ()):
@@ -132,6 +164,8 @@ def scan(index: sqlite3.Connection, names: dict):
                                     if name != phrase:
                                         hits.add((name, line[token.start():end.end()], 'spelling'))
             for anchor, alias, rule in sorted(hits):
+                if (wrapped and rule != 'role') or alias.upper() in RESERVED:
+                    continue
                 if not (2 <= len(alias) <= 120 and alias.isprintable() and not alias.startswith('@')):
                     continue
                 if not any(ch.isalpha() for ch in alias):

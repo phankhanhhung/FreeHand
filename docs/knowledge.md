@@ -457,3 +457,78 @@ After the first evaluation, those misses informed further fixes, so its subseque
 **not** estimates on new documents. `definitions` tests ten supplied signatures, not automatic translation of
 natural language. No token or cost savings can be inferred from these timings; use fresh paired agent sessions
 and `freehand profile --compare` for that separate measurement.
+
+## Phase 8: source-bound document drafts
+
+`freehand document` is independent of SQLite registries. It reads a PDF or UTF-8 text through the local Fastpath
+index. It neither runs an LLM nor imports suggestions as assertions. Extract to **new, private files**: a D-IR
+contains the entire nonblank indexed text, including any contacts. A report may also contain verbatim excerpts.
+
+```bash
+freehand document extract contract.txt --namespace project --doc contract --out contract.json
+freehand document extract letters.txt --namespace project --doc letters --out letters.json
+freehand document validate letters.txt --namespace project --doc letters --ir letters.json --line 1:70
+freehand document audit letters.txt --namespace project --doc letters --ir letters.json \
+  --rules contract.txt --rules-doc contract --rules-ir contract.json --out review.json
+```
+
+`validate` compares the complete canonical JSON to a fresh extraction for the supplied SHA-256, namespace and
+document ID. A hash inside an edited document does not authorize edits; keep human notes separately. Invalid,
+changed, partial, stale or duplicate-field inputs are rejected. `--line PAGE:LINE` is one-based, addresses the
+indexed text, and returns a block and its ancestors, even for a continuation. There is no OCR. Review blank pages
+and complex layouts against the original. The initial limits are 12 million indexed characters, 120,000 lines,
+96 MB serialized, and 8,192 characters per interpreted line. Longer lines are preserved as opaque blocks.
+
+### D-IR v1 contract (`freehand.document-ir/1`)
+
+- The root has `format`, `extractor`, `sha256`, `namespace`, `doc`, `summary`, `blocks`. The CLI's `ir_sha256`
+  hashes this entire object encoded as sorted-key, compact UTF-8 JSON without a trailing newline. A version
+  identifies the source bytes, not a mutable filename. Local block IDs must be qualified by this identity.
+- Blocks have `id` (first `page:line`), `kind`, `parent` (ID or null), `text`, `sha256`, `spans`, `warnings`.
+  Each inclusive `{page,start,end}` span belongs to one block. Nonblank lines occur exactly once in source order;
+  the block hash covers those lines joined by LF. A reference with no unique article/clause has a null target.
+  Headers have ordered `columns`; rows reference a header and retain empty `cells` with shape warnings.
+- Recognized mail exports use a separator such as `===== Thư 42 =====` or `=== Message 42 ===` followed by
+  Vietnamese/English header lines. This is not a MIME parser. A reply has `via` and a nullable `candidate`.
+  A unique prior subject match is only a hint. Forwarded/quoted text and reported approvals are not direct assent.
+- Optional `candidates` have `id` (`block#ordinal`), `kind`, `status: proposed`, `missing` and typed hints. Their
+  evidence is the block or an explicit `quote` within it. Measurements keep the original decimal/grouping tokens.
+  Day counts without a calendar definition remain unknown. A candidate is not a translation or a confirmed fact.
+- `audit` replays both distinct documents in the same namespace. It compares the observed sender name, explicitly
+  listed domains, action scope and date bounds with proposed rules and delegations. It reports possible earlier
+  requests, missing evidence, quoted approvals, corrections and review conditions. A correction can point to a
+  possible table row only for a matching reply, record number, unique side, segment and unit in the supported
+  quantity-record layout. It never replaces values or verifies signatures. `--line` restricts the actions shown,
+  not the context searched. A reported `validity: undetermined` is a review state, not a legal ruling or K proof.
+  These are bounded patterns, mostly Vietnamese. Missing detections do not prove that evidence is absent.
+
+### Opt-in projection to a K draft
+
+```bash
+freehand document extract pilot.txt --doc sample --out sample.json
+freehand knowledge --db preview.sqlite compile pilot.txt --module trial --doc sample --ir sample.json --out scan
+# Copy scan/plan.json to mapped.json, preserve ALL identity fields, and add terms/types and selections below.
+freehand knowledge --db preview.sqlite compile pilot.txt --module trial --doc sample --ir sample.json \
+  --plan mapped.json --out checked --ask p.successful
+```
+
+Use a **nonexistent** preview DB for this example. For `Period | Success | Total` followed by `Pilot | 34 | 40`,
+add the following fields to the copied plan, replacing its empty `blocks` object:
+
+```json
+{
+  "entities": [{"id":"p","type":"Pilot","label":"Pilot"}],
+  "concepts": [{"id":"success","type":"Pilot","property":"successful","label":"Success"}],
+  "types": {"@success":"Int"},
+  "blocks": {"1:2": {"header":"1:1","key":{"Period":"Pilot"},"entity":"@p","columns":{"Success":"@success"}}}
+}
+```
+
+Inspect the source, units, period and meaning yourself. The exact column name, unique row key and header ID
+select cells; values cannot be supplied. Only unsigned integer cells and single-line integers following an exact
+label (`{"label":"Minimum sample","entity":"@p","concept":"@minimum"}`) are projected this way. An explicitly
+selected `{"parse":"statement"}` or `{"parse":"rule"}` can invoke the existing bounded full-line grammar on a
+supported source statement. No raw K is taken from the document. In `--ir` mode, an unselected line remains
+pending even when a previous parse or registry link exists. Do not use the partial manifest as a registry
+replacement. Revisit the selections if the extractor or source changes, rather than just repinning a hash.
+`--freeze`, `quotes`, `fill` and `check` work as for other drafts. No proposal is published or trusted by the CLI.

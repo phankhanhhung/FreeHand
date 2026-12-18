@@ -289,3 +289,100 @@ def test_previous_parse_does_not_override_new_parser_rules(tmp_path, reg, build,
     result = build('new', '--previous', folder)
     assert result['coverage'] == {'pending': 1} and result['fact_sources'] == 0
     assert not result['delta'].get('reused_parse') and not runner
+
+
+OBSERVATIONS = ('Period | Successful | Eligible\nTrial | 34 | 40\nLater | 33 | 40\n\nMinimum sample\n35\n'
+                'Nếu Count < Minimum thì Eligible = false.\nPanel: Count = 88\n')
+SELECT = {'header': '1:1', 'key': {'Period': 'Trial'}, 'entity': '@a', 'columns': {'Successful': '@count'}}
+
+
+@pytest.fixture
+def mapped(tmp_path, capsys, reg, monkeypatch):
+    monkeypatch.setenv('FREEHAND_HOME', str(tmp_path / 'home'))
+
+    def prepare(text=OBSERVATIONS):
+        src, ir = tmp_path / 'in.txt', tmp_path / 'ir.json'
+        src.write_text(text, encoding='utf-8')
+        assert cli.main(['document', 'extract', str(src), '--doc', 'record', '--namespace', 'case',
+                         '--out', str(ir)]) == 0
+        digest = json.loads(capsys.readouterr().out)['ir_sha256']
+        args = ['compile', src, '--doc', 'record', '--module', 'screen', '--ir', ir]
+        scan = tmp_path/'scan'
+        result = reg(*args, '--out', scan)
+        assert result['validation'] == 'no_k' and result['ir_sha256'] == digest
+        assert result['fact_sources'] == result['laws'] == 0
+        spec = dict(read(scan/'plan.json'), **TERMS, types=TYPES)
+        assert spec['ir_sha256'] == digest
+        return args, spec
+    return prepare
+
+
+def test_ir_map_selects_source_cells_and_generates_only_the_selected_rule(tmp_path, reg, runner, mapped):
+    args, plan = mapped()
+    plan['blocks'] = {'1:2': SELECT, '1:6': dict(label='Minimum sample', entity='@a', concept='@minimum'),
+                      '1:7': dict(parse='rule')}
+    out = tmp_path/'out'
+    report = reg(*args, '--out', out, '--plan', write(tmp_path/'plan', plan))
+    assert runner == ['quotes', 'fill', 'check'] and report['laws'] == 1
+    assert report['fact_sources'] == 2 and report['coverage'] == {'pending': 4, 'proposed': 3}
+    facts = read(out/'manifest.json')['documents'][0]['links']
+    assert [(r['value'], r['quote']) for r in facts[:-1]] == [('34', 'Trial | 34 | 40'), ('35', 'Minimum sample 35')]
+    assert facts[-1]['declaration'].startswith('draft/') and 'Count < Minimum' in facts[-1]['quote']
+    assert [r['candidate'] for r in rows(out) if r['status'] == 'proposed'] == ['1:2#1', '1:6#1', '1:7#1']
+    assert not (tmp_path / 'db').exists()
+
+
+@pytest.mark.parametrize('change,error', [
+    ({'key': {'Period': 'Later'}}, 'uniquely'), ({'header': '1:9'}, 'header ID'),
+    ({'columns': {'Missing': '@count'}}, 'exact column'), ({'columns': {'Period': '@count'}}, 'keep the key'),
+    ({'key': None}, 'single row key'), ({'columns': {'Successful': '@count', 'Eligible': '@count'}}, 'distinct'),
+    ({'columns': {'Successful': 'Count'}}, 'concept ID'), ({'value': '40'}, 'Unknown field'),
+    ({'facts': [{'value': '40'}]}, 'Unknown field'), ({'raw_k': 'module bad'}, 'Unknown field'),
+])
+def test_ir_selection_cannot_invent_or_replace_an_observation(tmp_path, reg, mapped, runner, change, error):
+    args, plan = mapped()
+    plan['blocks'] = {'1:2': dict(SELECT, **change)}
+    reg(*args, '--out', tmp_path/'out', '--plan', write(tmp_path/'plan', plan), error=error)
+    assert not (tmp_path/'out').exists() and not runner
+
+
+@pytest.mark.parametrize('text,error', [
+    (OBSERVATIONS.replace('Later', 'Trial'), 'uniquely'),
+    (OBSERVATIONS.replace('Later', 'TRIAL'), 'uniquely'),
+    (OBSERVATIONS.replace('34', '34.000'), 'plain unsigned'),
+    (OBSERVATIONS.replace('34', '−34'), 'plain unsigned'),
+    (OBSERVATIONS.replace('34', '34%'), 'plain unsigned'),
+    (OBSERVATIONS.replace('34', ''), 'unambiguous'),
+    (OBSERVATIONS.replace('Eligible', 'Successful'), 'unambiguous'),
+    ('Tiêu chí tại trang 1\nĐề nghị thanh toán 34 triệu đồng.', 'Unsupported'),
+    ('=== Thư 1 ===\nPanel: Count = 40', 'outside email'),
+])
+def test_ir_bindings_fail_on_ambiguous_rows_or_speech_acts(tmp_path, reg, mapped, runner, text, error):
+    args, spec = mapped(text)
+    spec['blocks'] = {'1:2': SELECT}
+    reg(*args, '--out', tmp_path/'out', '--plan', write(tmp_path/'plan', spec), error=error)
+    assert not runner and not (tmp_path/'out').exists()
+
+
+def test_ir_replay_does_not_trust_cached_parser_or_hidden_registry_facts(tmp_path, reg, mapped, runner):
+    args, plan = mapped('Panel: Count = 40')
+    original = tmp_path/'prior'
+    classic = args[:-2]
+    classic_plan = {k: v for k, v in plan.items() if k != 'ir_sha256'}
+    assert reg(*classic, '--out', original, '--plan', write(tmp_path/'classic', classic_plan))['fact_sources'] == 1
+    reg(*args, '--out', tmp_path/'no-auto', '--previous', original)
+    assert rows(tmp_path/'no-auto')[0]['status'] == 'pending'
+    reg('apply', original/'manifest.json')
+    result = reg(*args, '--out', tmp_path/'empty', '--previous', original)
+    assert result['fact_sources'] == result['reused_links'] == 0
+    plan['blocks']['1:1'] = {'parse': 'statement'}
+    active = write(tmp_path/'plan', plan)
+    result = reg(*args, '--out', tmp_path/'parsed', '--plan', active)
+    assert result['fact_sources'] == 1 and result['reused_links'] == 0
+    reg(*classic, '--out', tmp_path/'unbound', '--plan', active, error='ir_sha256')
+    write(active, dict(plan, ir_sha256='another'))
+    reg(*args, '--out', tmp_path/'wrong', '--plan', active, error='fingerprint')
+    data = read(args[-1])
+    data['blocks'][0]['text'] = 'Panel: Count = 55'
+    write(args[-1], data)
+    reg(*args, '--out', tmp_path/'altered', error='does not reproduce')

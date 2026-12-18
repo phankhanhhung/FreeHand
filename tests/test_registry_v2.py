@@ -226,3 +226,34 @@ def test_mixed_case_party_aliases_need_a_party_boundary_or_definition(reg, tmp_p
     assert [r['alias'] for r in rows] == ([alias] if alias else [])
     if alias:
         assert not reg('entity', alias)['results']
+
+
+@pytest.mark.parametrize('body,expected', [
+    ('Chủ đầu tư (CĐT):\nCông ty CP Vạn Thủy.', 'CĐT'),
+    ('Chủ đầu tư (Bên A) – Công ty CP Vạn Thủy.', 'Bên A'),
+    ('Công ty CP Vạn Thủy, sau đây được gọi là Bên mua.', 'Bên mua'),
+    ('Thuật ngữ “Chủ dự án” được dùng để chỉ Công ty CP Vạn Thủy.', 'Chủ dự án'),
+    ('Công ty CP Vạn Thủy (USD) — doanh thu.', None),
+    ('Công ty CP Vạn Thủy (ISO) có chứng chỉ.', None),
+    ('Đính chính: Công ty CP Vạn Thủy (Bên A) là cách ghi sai, đã bị rút lại.', None),
+    ('Không nên ghi “Công ty CP Vạn Thủy (VTC)” trong văn bản.', None),
+    ('Không phải Chủ đầu tư (CĐT): Công ty CP Vạn Thủy.', None),
+    ('Chủ đầu tư (CĐT):\n\nCông ty CP Vạn Thủy.', None),
+    ('Chủ đầu tư (CĐT):\nCông ty CP Vạn Thủy, chi nhánh khác.', None),
+    ('Chủ đầu tư (CĐT):\nBên A: Công ty CP Vạn Thủy.', None),
+    ('Chủ đầu tư (CĐT):\nCông ty CP Vạn Thủy và các bên khác.', None),
+    ('Công ty CP Vạn Thủy, sau đây gọi là Bên mua và các bên khác.', None),
+    ('Công ty CP Vạn Thủy (CĐT) không còn là bên có quyền.', None),
+])
+def test_context_sensitive_definitions_are_only_proposals(reg, tmp_path, body, expected):
+    reg('apply', manifest(tmp_path, body=body))
+    reg('discover', '--doc', 'contract')
+    proposals = reg('proposals')['results']
+    assert [r['alias'] for r in proposals] == ([expected] if expected else [])
+    if expected:
+        assert not reg('entity', expected)['results']
+        assert proposals[0]['status'] == 'pending'
+        evidence, = proposals[0]['mentions']
+        if '\n' in body:
+            assert 'Công ty CP Vạn Thủy' in evidence['excerpt'] and evidence['start'] == 0
+            assert evidence['block_hash'] == hashlib.sha256(body.encode()).hexdigest()
