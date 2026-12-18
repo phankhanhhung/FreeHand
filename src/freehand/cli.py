@@ -933,7 +933,14 @@ def cmd_acp(args: argparse.Namespace) -> int:
 
 def cmd_web(args: argparse.Namespace) -> int:
     """The interface in a browser window (or, with --json, for the desktop app that starts this)."""
-    from freehand import daemon, server
+    import sqlite3
+    from freehand import daemon, knowledge_workbench, server
+    if args.knowledge_db is None and (args.knowledge_namespace is not None or args.knowledge_impact_report is not None):
+        print("--knowledge-namespace and --knowledge-impact-report require --knowledge-db.", file=sys.stderr)
+        return 1
+    if args.knowledge_db is not None and (args.daemon or args.background):
+        print("--knowledge-db is only supported when starting freehand web in the foreground.", file=sys.stderr)
+        return 1
     if args.daemon:
         return daemon.serve(Path.cwd())
     if args.background:
@@ -943,8 +950,16 @@ def cmd_web(args: argparse.Namespace) -> int:
             print(str(exc), file=sys.stderr)
             return 1
         return 0
+    knowledge = None
+    if args.knowledge_db is not None:
+        try:
+            namespace = args.knowledge_namespace if args.knowledge_namespace is not None else "default"
+            knowledge = knowledge_workbench.Workbench(args.knowledge_db, namespace, impact=args.knowledge_impact_report)
+        except (ValueError, OSError, sqlite3.Error, KeyError, TypeError) as exc:
+            print(f"Could not open Knowledge Workbench: {exc}", file=sys.stderr)
+            return 1
     try:
-        httpd, hub = server.make_server(Path.cwd(), args.port)
+        httpd, hub = server.make_server(Path.cwd(), args.port, knowledge=knowledge)
     except OSError as exc:
         print(f"Could not listen on 127.0.0.1:{args.port} ({exc}).", file=sys.stderr)
         return 1
@@ -1321,6 +1336,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--daemon", action="store_true", help=argparse.SUPPRESS)   # the background server itself
     p.add_argument("--json", action="store_true", help="print the address as one JSON line and open nothing "
                    "(what the desktop app uses)")
+    p.add_argument("--knowledge-db", type=Path, help="show this local knowledge registry in the sidebar (read-only)")
+    p.add_argument("--knowledge-namespace", metavar="NAME", help="knowledge namespace to show (default: default)")
+    p.add_argument("--knowledge-impact-report", type=Path, help="show a matching, previously generated impact report")
     p.set_defaults(func=cmd_web)
     p = sub.add_parser("stats", help="token use: Freehand, and Codex and Claude Code from their local logs")
     p.add_argument("--days", type=float, default=7, help="period in days (default 7)")

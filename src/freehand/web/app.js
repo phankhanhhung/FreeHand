@@ -6465,7 +6465,7 @@ $("new-conversation").addEventListener("click", newConversation);
 const takesKeys = (node) => node && (node.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A",
                                                                   "SUMMARY"].includes(node.tagName));
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || $("knowledge-dialog").open) return;
   const mod = event.metaKey || event.ctrlKey;
   const active = document.activeElement;
   // a button clicked a moment ago (send, copy) takes Space and Enter, not the letters of the next message
@@ -6587,7 +6587,7 @@ $("findprev").addEventListener("click", () => stepMatch(-1));
 $("findnext").addEventListener("click", () => stepMatch(1));
 $("findclose").addEventListener("click", closeFind);
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || dialog.open) return;
+  if (event.defaultPrevented || dialog.open || $("knowledge-dialog").open) return;
   const mod = event.metaKey || event.ctrlKey;
   if (!mod || event.altKey) return;
   const key = event.key.toLowerCase();
@@ -6597,6 +6597,7 @@ document.addEventListener("keydown", (event) => {
 
 if (desktop && desktop.onCommand) {                   // the application menu's items
   desktop.onCommand((name, value) => {
+    if ($("knowledge-dialog").open) return;
     if (dialog.open) {
       if (name === "settings" && dialog.classList.contains("settings")
           && !document.querySelector("dialog.stacked[open]")) dialog.focus();

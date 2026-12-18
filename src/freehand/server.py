@@ -25,6 +25,7 @@ import queue
 import re
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -35,8 +36,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      workbench)
+from freehand import (__version__, attachments, connections, export, knowledge_views, knowledge_workbench, mcp,
+                      modelicons, session, ui, usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
@@ -63,6 +64,7 @@ def themed(page: bytes) -> bytes:
 
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
 TICKET_TTL_S = 1800.0          # a short-lived, path-scoped ticket for URLs that cannot carry an Authorization header
+KNOWLEDGE_SCOPE = "/api/knowledge/"
 TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
 BODY_MAX = 64_000_000          # a message may carry a few images
 UPLOAD_MAX = 20_000_000        # one browser document, sent separately from the message
@@ -274,7 +276,8 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
 class Hub:
     """What one server process holds: the token, the folder it was started in, and the sessions it has open."""
 
-    def __init__(self, cwd: Path) -> None:
+    def __init__(self, cwd: Path, knowledge: knowledge_workbench.Workbench | None = None) -> None:
+        self.knowledge = knowledge
         self.cwd = cwd.resolve()
         self.token = secrets.token_urlsafe(24)
         self.tickets: dict[str, tuple[str, float]] = {}
@@ -308,7 +311,7 @@ class Hub:
                 self.tickets.pop(ticket, None)
                 return False
             scope = item[0]
-        if scope == "/api/workbench/bootstrap.js":
+        if scope in ("/api/workbench/bootstrap.js", KNOWLEDGE_SCOPE):
             return path == scope
         if scope.startswith("/api/sessions/") and scope.endswith("/") and path.startswith(scope):
             # A ticket that ends up in a copied image URL must not read the whole session.
@@ -884,10 +887,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self.hub.active = time.time()
         url = urllib.parse.urlsplit(self.path)
-        query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if not self.own_host():
             self.reply(403, b"Not this server's host.\n", "text/plain; charset=utf-8")
             return
+        if url.path.startswith(KNOWLEDGE_SCOPE):
+            self.knowledge_page(url.path[len(KNOWLEDGE_SCOPE):], url.query)
+            return
+        query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if url.path.startswith("/api/model-icons/") and url.path.endswith(".svg"):
             body = modelicons.svg(url.path[len("/api/model-icons/"):-4])
             if body is None:
@@ -931,12 +937,44 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             self.json(unexpected(exc), 500)
 
+    def knowledge_page(self, tail: str, query: str) -> None:
+        app = self.hub.knowledge
+        ticket, slash, page = tail.partition("/")
+        headers = {"Content-Security-Policy": "sandbox allow-forms allow-same-origin; default-src 'none'; "
+                   "style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'",
+                   "X-Frame-Options": "SAMEORIGIN"}
+        kind = "text/plain; charset=utf-8"
+        route = "/" + page
+        if not app or not slash or not self.hub.ticket_allows(ticket, KNOWLEDGE_SCOPE):
+            status, body = 403, "Mở lại Knowledge Workbench từ thanh bên Freehand."
+        elif len(tail) + len(query) > 8192:
+            status, body = 400, "Địa chỉ không hợp lệ."
+        elif route == "/workbench.css":
+            body, kind = STATIC["/knowledge.css"]
+            status = 200
+        elif route not in knowledge_views.ROUTES:
+            status, body = 404, "Không có trang này."
+        else:
+            kind = "text/html; charset=utf-8"
+            try:
+                with app.connect() as db:
+                    body = knowledge_views.render(db, app, route, knowledge_workbench.fields(query))
+                status = 200
+            except (ValueError, OSError, sqlite3.Error, KeyError, TypeError, OverflowError) as exc:
+                status, body = 400, knowledge_views.layout(app, "Không thể thực hiện", knowledge_views.h(exc))
+        try:
+            self.reply(status, body if isinstance(body, bytes) else body.encode(), kind, headers)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def get(self, path: str, query: dict[str, str]) -> None:
         hub = self.hub
         parts = [p for p in path.split("/") if p]
         if parts == ["api", "ticket"]:
             scope = str(query.get("scope") or "")
-            if not (scope == "/api/workbench/bootstrap.js"
+            if scope == KNOWLEDGE_SCOPE and hub.knowledge is None:
+                raise ApiError(404, "No knowledge registry configured.", code="knowledge_unconfigured")
+            if not (scope in ("/api/workbench/bootstrap.js", KNOWLEDGE_SCOPE)
                     or re.fullmatch(r"/api/sessions/[A-Za-z0-9_.-]+/", scope)):
                 raise ApiError(400, "That scope cannot receive a ticket.")
             self.json({"ticket": hub.issue_ticket(scope, str(query.get("held") or "")), "expires_in": TICKET_TTL_S})
@@ -1312,8 +1350,11 @@ class Handler(BaseHTTPRequestHandler):
         raise ApiError(404, "Not found.")
 
 
-def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
-    hub = Hub(cwd)
+def make_server(cwd: Path, port: int = 0, *, knowledge: knowledge_workbench.Workbench | None = None
+                ) -> tuple[ThreadingHTTPServer, Hub]:
+    if knowledge is not None and knowledge.actor is not None:
+        raise ValueError("The integrated Knowledge Workbench must be read-only.")
+    hub = Hub(cwd, knowledge)
     handler = type("FreehandHandler", (Handler,), {"hub": hub})
     httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     httpd.daemon_threads = True

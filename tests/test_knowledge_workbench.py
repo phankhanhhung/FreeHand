@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from freehand import cli, knowledge_workbench as wb
+from freehand import cli, knowledge_workbench as wb, server
 import test_web_e2e as e2e
 
 chrome_page = e2e.chrome_page
@@ -312,3 +312,85 @@ def test_long_source_opens_at_cited_line_not_at_beginning_of_conversation(case, 
             assert status == 200 and 'Panel A (TST)' in text and 'Beginning of thread' not in text
         source.write_text('a new document')
         assert request(port, '/' + url)[0] == 400
+
+
+@contextlib.contextmanager
+def serve_integrated(tmp_path, knowledge=None):
+    with server.make_server(tmp_path, knowledge=knowledge)[0] as httpd:
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield httpd.server_port, httpd.RequestHandlerClass.hub
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=10)
+
+
+def test_integrated_registry_ticket_is_read_only_and_scoped(case, tmp_path):
+    path, _ = case
+    before = path.read_bytes()
+    with serve_integrated(tmp_path, wb.Workbench(path, 'case')) as (port, hub):
+        auth = dict(Authorization='Bearer ' + hub.token)
+        issue = '/api/ticket?' + urlencode(dict(scope=server.KNOWLEDGE_SCOPE))
+        assert request(port, issue, private=False)[0] == 403
+        status, body, _ = request(port, issue, private=False, **auth)
+        assert status == 200
+        ticket = json.loads(body)['ticket']
+        root = f'{server.KNOWLEDGE_SCOPE}{ticket}/'
+        status, body, headers = request(port, root + 'terms?q=Panel', private=False)
+        assert status == 200 and '@p' in body and 'Other namespace' not in body
+        assert headers['Cache-Control'] == 'no-store' and headers['Referrer-Policy'] == 'no-referrer'
+        assert "frame-ancestors 'self'" in headers['Content-Security-Policy']
+        assert request(port, root + 'terms?q=Panel&q=Other', private=False)[0] == 400
+        assert request(port, root + 'terms', private=False, Host='example.test')[0] == 403
+        assert request(port, root + 'unknown', private=False)[0] == 404
+        assert request(port, '/api/state?ticket=' + ticket, private=False)[0] == 403
+        assert request(port, root + 'review', {}, private=False, **auth)[0] == 403
+        with hub.lock:
+            hub.tickets.clear()
+        assert request(port, root, private=False)[0] == 403
+    assert path.read_bytes() == before
+
+
+def test_web_rejects_invalid_knowledge_configuration(case, tmp_path, capsys):
+    path, _ = case
+    assert cli.main(['web', '--knowledge-db', str(path), '--knowledge-namespace', 'missing']) == 1
+    assert 'Could not open Knowledge Workbench' in capsys.readouterr().err
+    assert cli.main(['web', '--knowledge-db', str(tmp_path / 'missing.sqlite')]) == 1
+    assert not (tmp_path / 'missing.sqlite').exists()
+    assert cli.main(['web', '--knowledge-namespace', 'case']) == 1
+    assert 'require --knowledge-db' in capsys.readouterr().err
+    assert cli.main(['web', '--background', '--knowledge-db', str(path)]) == 1
+    assert 'foreground' in capsys.readouterr().err
+
+
+def test_chrome_integrated_knowledge_navigation_preserves_draft(case, tmp_path, chrome_page):
+    path, _ = case
+    page = chrome_page
+    with serve_integrated(tmp_path, wb.Workbench(path, 'case')) as (port, hub):
+        page.navigate(f'http://127.0.0.1:{port}/?token={hub.token}')
+        page.wait_for("Boolean(document.querySelector('#knowledge-open svg'))")
+        page.eval("$('input').value = 'Unsent draft'; $('knowledge-open').click()")
+        frame = "$('knowledge-frame').contentDocument"
+        page.wait_for(f"{frame}?.querySelector('main h1')?.textContent === 'Tổng quan'")
+        page.wait_for(f"{frame}?.styleSheets.length === 1")
+        page.eval(f"{frame}.querySelector('a[href=terms]').click()")
+        page.wait_for(f"Boolean({frame}?.querySelector('input[name=q]'))")
+        page.eval(f"{frame}.querySelector('input[name=q]').value = 'Panel'; {frame}.querySelector('button').click()")
+        page.wait_for(f"{frame}?.URL.endsWith('?q=Panel') && {frame}.querySelector('tbody a')?.textContent === '@p'")
+        page.eval(f"{frame}.querySelector('tbody a').click()")
+        page.wait_for(f"Boolean({frame}?.querySelector('a[href^=source]'))")
+        page.eval(f"{frame}.querySelector('a[href^=source]').click()")
+        page.wait_for(f"{frame}?.querySelector('pre')?.textContent.includes('Panel A (Group A)')")
+        page.eval("$('knowledge-close').click()")
+        page.wait_for("!$('knowledge-dialog').open && $('knowledge-frame').hidden")
+        assert page.eval("$('input').value") == 'Unsent draft'
+
+
+def test_chrome_integrated_knowledge_without_registry_shows_setup(tmp_path, chrome_page):
+    with serve_integrated(tmp_path) as (port, hub):
+        chrome_page.navigate(f'http://127.0.0.1:{port}/?token={hub.token}')
+        chrome_page.wait_for("Boolean(document.querySelector('#knowledge-open svg'))")
+        chrome_page.eval("$('knowledge-open').click()")
+        chrome_page.wait_for("$('knowledge-status').textContent.includes('--knowledge-db')")
+        assert chrome_page.eval("$('knowledge-frame').hidden")

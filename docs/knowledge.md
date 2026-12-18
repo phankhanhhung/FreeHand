@@ -443,6 +443,21 @@ invalidation service, a watcher, or evidence that unmodeled prose has no consequ
 
 ## Open Knowledge Workbench (Phase 6)
 
+### Inside Freehand web
+
+```bash
+freehand web --knowledge-db project.sqlite --knowledge-namespace case02
+```
+
+Open the Freehand address, then choose **Knowledge Workbench** in the sidebar. You can browse documents, source
+pages, relationships and proposed decisions without opening another tab or losing the current conversation.
+The integrated view is read-only. It opens one explicitly selected namespace (`default` if omitted); to change
+registries or namespaces, restart `freehand web` with the intended arguments. Use `--knowledge-impact-report`
+to display a matching, previously generated report. These options are for the foreground web server, not
+`--background`. Use the standalone UI below if you need to record review decisions.
+
+### Standalone Workbench
+
 ```bash
 freehand knowledge --db project.sqlite --namespace case02 workbench --launch-file open-local.html
 ```

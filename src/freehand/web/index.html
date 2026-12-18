@@ -34,6 +34,8 @@
       <button id="quick" class="nav-action" type="button" title="Quick switcher" aria-label="Quick switcher"></button>
       <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
               aria-label="Activity"><span>Activity</span></button>
+      <button id="knowledge-open" class="nav-action" type="button" aria-haspopup="dialog">
+        <span>Knowledge Workbench</span></button>
     </nav>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
@@ -136,6 +138,13 @@
 </div>
 
 <dialog id="dialog" tabindex="-1"></dialog>
+<dialog id="knowledge-dialog" lang="vi" aria-labelledby="knowledge-title">
+  <header><h2 id="knowledge-title">Knowledge Workbench</h2>
+    <button id="knowledge-close" class="icon" type="button" aria-label="Đóng" autofocus></button></header>
+  <div id="knowledge-status" role="status"></div>
+  <iframe id="knowledge-frame" title="Kho tri thức" sandbox="allow-forms allow-same-origin"
+          referrerpolicy="no-referrer" hidden></iframe>
+</dialog>
 <div id="toasts" aria-live="polite"></div>
 <input id="file" type="file" multiple hidden>
 <script src="/file-icons.js"></script>
@@ -146,6 +155,7 @@
 <script src="/suggestions.js"></script>
 <script src="/i18n.js"></script>
 <script src="/workbench.js"></script>
+<script src="/knowledge.js"></script>
 <script src="/terminal.js"></script>
 <script src="/panels.js"></script>
 </body>
