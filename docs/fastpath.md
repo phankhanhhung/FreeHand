@@ -22,6 +22,9 @@ be sent to the configured model. No OCR or table reconstruction. Search is liter
 start at 1. `--offset` continues from `next_offset` (results, or characters in page mode). Web upload limits
 are independent of the local index limit.
 
+For cross-document entity and concept aliases, versioned citations and `kf` forms, see the
+[local knowledge registry](knowledge.md).
+
 ## Session controls
 
 Open **/context → Session efficiency**. Counts are measured from the local journal, including rewound work. New

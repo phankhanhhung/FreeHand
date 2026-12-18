@@ -79,12 +79,9 @@ def index(db: sqlite3.Connection, data: bytes, pdf: bool) -> bool:
     return False
 
 
-def query(path: Path, *, page: int | None = None, search: str | None = None, toc: bool = False,
-          offset: int = 0, limit: int = 20) -> dict[str, Any]:
-    if not 1 <= limit <= 100 or not 0 <= offset <= MAX_TEXT:
-        raise ValueError('Use a limit from 1 to 100 and a nonnegative offset.')
-    if search is not None and not normalized(search):
-        raise ValueError('Give a nonempty search phrase.')
+@contextlib.contextmanager
+def open_index(path: Path):
+    """Keep the hash and all page reads on the same document snapshot."""
     if not path.is_file():
         raise ValueError('Choose a regular document file.')
     with path.open('rb') as stream:
@@ -101,6 +98,16 @@ def query(path: Path, *, page: int | None = None, search: str | None = None, toc
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with contextlib.closing(sqlite3.connect(folder / (digest + '.sqlite'), timeout=120)) as db:
         hit = index(db, data, pdf)
+        yield db, digest, hit
+
+
+def query(path: Path, *, page: int | None = None, search: str | None = None, toc: bool = False,
+          offset: int = 0, limit: int = 20) -> dict[str, Any]:
+    if not 1 <= limit <= 100 or not 0 <= offset <= MAX_TEXT:
+        raise ValueError('Use a limit from 1 to 100 and a nonnegative offset.')
+    if search is not None and not normalized(search):
+        raise ValueError('Give a nonempty search phrase.')
+    with open_index(path) as (db, digest, hit):
         count, blank = db.execute("SELECT count(*), sum(folded = '') FROM pages").fetchone()
         result: dict[str, Any] = dict(sha256=digest, cache='hit' if hit else 'built', pages=count,
                                       blank_pages=blank, bookmarks=db.execute('SELECT count(*) FROM toc').fetchone()[0])

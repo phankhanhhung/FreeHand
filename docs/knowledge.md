@@ -1,0 +1,123 @@
+# Local knowledge registry
+
+`freehand knowledge` connects the [Fastpath page index](fastpath.md) to the plain-text form interface of
+`kf` (kfoundation). It does not run a model, infer identity, approve claims, or modify the K engine's store.
+Use a **separate SQLite file per project and target K module**, local to a trust boundary. Point `--db` at a new
+path, not at `kf --db` or a page cache. Modules imported by the target module can still supply types and rules.
+
+## Reproducible two-source example
+
+In a fresh directory, create these two UTF-8 sources and a reviewed JSON manifest:
+
+```bash
+printf 'Hồ sơ 17: 40 lượt. Tối thiểu 30.\n' > A.txt
+printf 'Report 17: 40 observations. Minimum 50.\n' > B.txt
+cat > index.json <<'JSON'
+{
+  "module": "policy",
+  "entities": [
+    {"id":"pilot17", "type":"Pilot", "label":"Hồ sơ 17", "aliases":["Report 17"]}
+  ],
+  "concepts": [
+    {"id":"sample", "type":"Pilot", "property":"count", "label":"Số lượt", "aliases":["Observations"]},
+    {"id":"min_n", "type":"Pilot", "property":"minimum", "label":"Tối thiểu", "aliases":["Minimum"]}
+  ],
+  "relations": [{"source":"@min_n", "relation":"related", "target":"@sample"}],
+  "documents": [
+    {"id":"A", "path":"A.txt", "symbols":{"p":"Hồ sơ 17"}, "links":[
+      {"page":1, "symbol":"p", "concept":"@sample", "value":"40", "quote":"Hồ sơ 17: 40 lượt."},
+      {"page":1, "symbol":"p", "concept":"Tối thiểu", "value":"30", "quote":"Tối thiểu 30."}
+    ]},
+    {"id":"B", "path":"B.txt", "symbols":{"q":"Report 17"}, "links":[
+      {"page":1, "symbol":"q", "concept":"Observations", "value":"40", "quote":"Report 17: 40 observations."},
+      {"page":1, "symbol":"q", "concept":"Minimum", "value":"50", "quote":"Minimum 50."}
+    ]}
+  ]
+}
+JSON
+registry() { freehand knowledge --db local.sqlite "$@"; }
+registry apply index.json --dry-run
+registry apply index.json
+registry entity 'REPORT 17'
+registry concept @min_n
+registry suggest B.txt
+registry documents
+registry find --entity @pilot17 --concept Minimum
+registry find --doc A --page 1
+registry form --ask pilot17.pass_gate > review.form
+```
+
+`p` and `q` are local to their sources. The two explicit mappings give **one** `let pilot17: Pilot`. The four
+fact lines retain both observations of 40 and the conflicting 30 and 50. No majority vote, implicit precedence
+or implicit conversion. To compare the documents independently, export a form per document with `form --doc A`
+and `form --doc B`. A filtered form intentionally excludes other evidence: review all sources before deciding.
+
+If you have `kf` installed, create a minimal policy module here:
+
+```bash
+cat > policy.k <<'K'
+module policy
+concept Pilot
+  has count: Int fixed
+  has minimum: Int fixed
+  has pass_gate: Bool fixed
+law Enough
+  for every x: Pilot
+  given x.count >= x.minimum
+  states x.pass_gate = true
+law Few
+  for every x: Pilot
+  given x.count < x.minimum
+  states x.pass_gate = false
+K
+kf --path . quotes review.form --source A.txt --source B.txt
+kf --path . fill review.form -o review.k  # expected to stop: two minima, no decision yet
+# Only for reviewed local K code and data:
+kf --path . --trust judgments review.form --impact
+```
+
+With these data, 30 yields `true`, 50 yields `false`. An authorized reviewer may provide a separate
+`chon pilot17.minimum = ... -- reason` line via `kf fill --decisions`. A default and an applicable local
+requirement need not conflict: represent them with different **properties** if they mean different things.
+
+## Data and review contract
+
+- Each manifest specifies `module`. Other arrays are optional. **Only apply manifests you trust**: they select
+  local files to read and may supply values for later K review. `apply` is one transaction for the registry;
+  `--dry-run` rolls it back. Both may build the ordinary Fastpath plaintext cache. Reapplying an unchanged
+  snapshot is idempotent. A rejected page, ambiguous alias or invalid binding aborts the entire update.
+- An entity is a stable subject; its `id` becomes the K form variable. Use explicit IDs incorporating scope,
+  e.g. `clinicA_pilot17` vs. `clinicB_pilot17`. A concept is a stable meaning. A fact concept maps to one
+  `(type, property)` pair. Both use K-style identifiers for IDs; types can be qualified. A concept without a
+  property is useful for a rule or definition. IDs are unique **within kind**. Types must match exactly.
+  Repeat the same ID, type, label and property to add aliases. Registrations are additive; to remove mistaken
+  aliases or change mappings, rebuild into a fresh DB from corrected manifests. Never recycle an ID.
+- Lookups accept `@id` or a label/alias (NFC, casefolded and whitespace-collapsed). Homonyms are allowed;
+  `entity` / `concept` return all candidates, while linking and filtering require exactly one. `suggest FILE`
+  scans normalized page text for literal whole names and previews possible matches, including ambiguous ones.
+  It does not write bindings. Do not register local letters such as `p` globally. `symbols` maps local names to
+  canonical entities per document. A link may instead specify `"entity":"@pilot17"` directly.
+- A `relation` describes the source concept relative to the target: `broader`, `narrower`, `related`, or `distinct`.
+  These edges are metadata only. They never merge facts or generate inference rules. Use aliases on one concept
+  only for reviewed equivalences. Neither document similarity nor spelling alone proves equivalence.
+- Each document has a stable `id`, a path relative to the manifest (or absolute), optional expected `sha256`, and
+  `links`. An empty list registers the document without facts. Quotes must be contiguous text on one physical page
+  (1-based; text files have one page), ignoring case, Unicode NFC and whitespace differences. Use one line. The
+  source is read from one hash-pinned snapshot. A matching quote does **not** prove the value, interpretation,
+  authority or scope. Verify with `kf quotes` and human review. A `value` is a string in `kf` form syntax, not
+  JSON numeric data. Fact quotes cannot contain double quotes or `##`. The K engine checks the property, type,
+  units and value during `fill`. Only fixed property facts are exported; declarations are trace links, not facts.
+- A link can cite a rule without an entity or value, e.g.
+  `{"page":27,"concept":"@pilotGate","declaration":"decision/PilotFail","quote":"Pilot adoption must reach"}`
+  for a registered concept. Look up the exact premise ID with `find --declaration decision/PilotFail`. These IDs
+  are reviewer-supplied references; update them if the rule changes. `find` can also filter by `--sha256`.
+- For a changed document or corrected links, supply `"replaces":1` (current revision number) and the **complete**
+  new link set in the document object. Keep the old file separately if its pages will be needed. `documents` and
+  `find` return current revisions by default, `--history` includes prior revisions. `form` never mixes revisions.
+  `find`, `documents` and `suggest` accept `--limit` (1–100) and `--offset`; continue at `next_offset`.
+- `source --doc A --page 1 [--revision 1]` reopens the source, checks the recorded hash, and prints the original
+  page for use as `kf quotes --source` (redirect to a local text file for PDFs). Other queries read the stored
+  snapshot and do not poll originals for changes. No automatic watcher, OCR or uploading.
+- The registry stores **plaintext** paths, values, excerpts and history. Deleting the original or a chat does not
+  purge this file. Keep it private. Delete it and any copies, source exports and the separate [page cache](fastpath.md)
+  when no longer needed.
