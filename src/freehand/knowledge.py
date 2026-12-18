@@ -11,39 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from freehand import artifacts
+from freehand import artifacts, knowledge_aliases as aliases, knowledge_store as store
 
-# A database belongs to one target K module. Document symbols are local, never global aliases.
-SCHEMA = '''
-CREATE TABLE registry(module TEXT NOT NULL);
-CREATE TABLE terms(
-    kind TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL, k_type TEXT NOT NULL, property TEXT,
-    PRIMARY KEY(kind,id), UNIQUE(k_type,property)
-);
-CREATE TABLE names(
-    kind TEXT NOT NULL, id TEXT NOT NULL, spelling TEXT NOT NULL, folded TEXT NOT NULL,
-    PRIMARY KEY(kind,id,folded), FOREIGN KEY(kind,id) REFERENCES terms(kind,id)
-);
-CREATE INDEX by_name ON names(kind,folded);
-CREATE TABLE relations(
-    source TEXT NOT NULL, relation TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(source,relation,target)
-);
-CREATE TABLE documents(
-    doc TEXT NOT NULL, revision INTEGER NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL, signature TEXT NOT NULL,
-    PRIMARY KEY(doc,revision)
-);
-CREATE INDEX by_digest ON documents(sha256);
-CREATE TABLE links(
-    doc TEXT NOT NULL, revision INTEGER NOT NULL, page INTEGER NOT NULL, entity TEXT, concept TEXT NOT NULL,
-    symbol TEXT, value TEXT, declaration TEXT, quote TEXT NOT NULL,
-    FOREIGN KEY(doc,revision) REFERENCES documents(doc,revision)
-);
-CREATE INDEX by_doc ON links(doc,revision,page);
-CREATE INDEX by_entity ON links(entity,concept);
-CREATE INDEX by_concept ON links(concept);
-CREATE INDEX by_declaration ON links(declaration);
-CREATE VIEW current_docs AS SELECT doc, max(revision) AS revision FROM documents GROUP BY doc;
-'''
 NAME = r'[^\W\d]\w*'
 QUALIFIED = rf'{NAME}(?:\.{NAME})*'
 
@@ -70,14 +39,6 @@ def text(value: Any, key: str, pattern: str | None = None) -> str:
     return value.strip()
 
 
-def init(db: sqlite3.Connection, module: str) -> None:
-    # executescript would implicitly commit the caller's transaction.
-    for stmt in SCHEMA.split(';'):
-        if stmt.strip():
-            db.execute(stmt)
-    db.execute('INSERT INTO registry VALUES (?)', (module,))
-
-
 def add_term(db: sqlite3.Connection, kind: str, spec: dict) -> None:
     check_keys(spec, 'id label aliases type' + (' property' if kind == 'concept' else ''))
     key = text(spec.get('id'), 'id', NAME)
@@ -88,12 +49,16 @@ def add_term(db: sqlite3.Connection, kind: str, spec: dict) -> None:
     if old and tuple(old) != (label, typ, prop):
         raise ValueError(f'{kind} @{key}: binding already exists; do not redefine an ID')
     if not old:
-        db.execute('INSERT INTO terms VALUES (?,?,?,?,?)', (kind, key, label, typ, prop))
+        db.execute('INSERT INTO main.terms VALUES (scope(),?,?,?,?,?)', (kind, key, label, typ, prop))
     for alias in [label, *items(spec, 'aliases')]:
         alias = text(alias, 'alias')
         if alias.startswith('@'):
             raise ValueError('Names starting with @ are reserved for IDs')
-        db.execute('INSERT OR IGNORE INTO names VALUES (?,?,?,?)', (kind, key, alias, artifacts.normalized(alias)))
+        folded = artifacts.normalized(alias)
+        if kind == 'entity' and db.execute(
+                'SELECT 1 FROM proposals WHERE namespace=scope() AND entity=? AND folded=?', (key, folded)).fetchone():
+            raise ValueError('Use review for an alias in the proposal history; do not bypass a decision')
+        db.execute('INSERT OR IGNORE INTO main.names VALUES (scope(),?,?,?,?)', (kind, key, alias, folded))
 
 
 def matches(db: sqlite3.Connection, kind: str, name: str | None) -> list[dict]:
@@ -198,8 +163,9 @@ def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
         if type(spec.get('replaces', 0)) is not int or spec.get('replaces', 0) != rev:
             raise ValueError(f'{doc}: replacement requires replaces={rev} and the entire updated link set')
         rev += 1
-        db.execute('INSERT INTO documents VALUES (?,?,?,?,?)', (doc, rev, str(path), digest, signature))
-        db.executemany('INSERT INTO links VALUES (?,?,?,?,?,?,?,?,?)', [(doc, rev, *link) for link in links])
+        db.execute('INSERT INTO main.documents VALUES (scope(),?,?,?,?,?)', (doc, rev, str(path), digest, signature))
+        db.executemany('INSERT INTO main.links VALUES (scope(),?,?,?,?,?,?,?,?,?)',
+                       [(doc, rev, *link) for link in links])
     return dict(doc=doc, revision=rev, sha256=digest, links=len(links), unchanged=same)
 
 
@@ -215,10 +181,11 @@ def apply(db: sqlite3.Connection, manifest: Path) -> dict:
     data = json.loads(manifest.read_text(encoding='utf-8'), object_pairs_hook=unique_fields)
     check_keys(data, 'module entities concepts relations documents')
     module = text(data.get('module'), 'module', QUALIFIED)
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchone():
-        init(db, module)
+    mark = db.total_changes
+    if not db.execute('SELECT module FROM registry').fetchone():
+        db.execute('INSERT INTO main.namespaces VALUES(scope(),?)', (module,))
     elif registry_module(db) != module:
-        raise ValueError('Use a separate registry for a different K module')
+        raise ValueError('Use a separate registry namespace for a different K module')
     for kind, group in [('entity', 'entities'), ('concept', 'concepts')]:
         for spec in items(data, group):
             add_term(db, kind, spec)
@@ -228,15 +195,20 @@ def apply(db: sqlite3.Connection, manifest: Path) -> dict:
         b = resolve(db, 'concept', edge.get('target'))['id']
         if a == b or edge.get('relation') not in ('broader', 'narrower', 'related', 'distinct'):
             raise ValueError('Expected two different concepts and broader, narrower, related or distinct')
-        db.execute('INSERT OR IGNORE INTO relations VALUES (?,?,?)', (a, edge['relation'], b))
+        db.execute('INSERT OR IGNORE INTO main.relations VALUES (scope(),?,?,?)', (a, edge['relation'], b))
     docs = [ingest(db, manifest.parent, d) for d in items(data, 'documents')]
     if len({d['doc'] for d in docs}) != len(docs):
         raise ValueError('Only one revision of a document per manifest')
+    if db.total_changes != mark:
+        details = {k: data[k] for k in ('module', 'entities', 'concepts', 'relations') if k in data}
+        details.update(manifest_sha256=hashlib.sha256(json.dumps(data).encode()).hexdigest(), documents=docs)
+        store.event(db, 'apply', details)
     return dict(module=module, documents=docs, terms=db.execute('SELECT count(*) FROM terms').fetchone()[0])
 
 
 def find(db: sqlite3.Connection, args: argparse.Namespace, *, facts: bool = False) -> list[dict]:
-    sql = '''SELECT l.*,d.sha256,d.path,c.k_type,c.property FROM links l JOIN documents d USING(doc,revision)
+    sql = '''SELECT l.doc,l.revision,l.page,l.entity,l.concept,l.symbol,l.value,l.declaration,l.quote,
+                    d.sha256,d.path,c.k_type,c.property FROM links l JOIN documents d USING(doc,revision)
              JOIN terms c ON c.kind='concept' AND c.id=l.concept'''
     if not getattr(args, 'history', False):
         sql += ' JOIN current_docs USING(doc,revision)'
@@ -288,7 +260,7 @@ def paged(rows: list[dict], args: argparse.Namespace) -> dict:
 def registry_module(db: sqlite3.Connection) -> str:
     row = db.execute('SELECT module FROM registry').fetchone()
     if not row:
-        raise ValueError('Expected an initialized knowledge registry')
+        raise ValueError('Unknown namespace; check the namespaces command')
     return row[0]
 
 
@@ -352,7 +324,27 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
             db.rollback()
             result['dry_run'] = True
         return result
+    if args.operation == 'namespaces':
+        return dict(results=[dict(r) for r in db.execute('SELECT * FROM namespaces ORDER BY namespace')])
     module = registry_module(db)
+    if args.operation in ('discover', 'propose'):
+        if args.operation == 'propose':
+            result = aliases.manual(db, args, resolve(db, 'entity', args.entity)['id'])
+        else:
+            result = aliases.discover(db, args)
+        if args.dry_run:
+            db.rollback()
+        return dict(module=module, dry_run=args.dry_run, **result)
+    if args.operation == 'mentions':
+        return dict(module=module, **paged(aliases.mentions(db, args), args))
+    if args.operation == 'proposals':
+        return dict(module=module, **paged(aliases.proposals(db, args), args))
+    if args.operation == 'review':
+        return dict(module=module, **aliases.review(db, args))
+    if args.operation == 'history':
+        rows = db.execute('SELECT * FROM events WHERE namespace=scope() ORDER BY id DESC LIMIT ? OFFSET ?',
+                          (args.limit + 1, args.offset))
+        return paged([dict(r, details=json.loads(r['details'])) for r in rows], args)
     if args.operation == 'source':
         return source(db, args)
     if args.operation == 'inspect':
@@ -374,11 +366,12 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
 
 def run(args: argparse.Namespace) -> int:
     try:
-        writing = args.operation == 'apply'
+        namespace = text(args.namespace, 'namespace', r'[\w.-]+')
+        writing = args.operation in ('apply', 'discover', 'review', 'propose')
         if not 1 <= getattr(args, 'limit', 20) <= 100 or getattr(args, 'offset', 0) < 0:
             raise ValueError('Use a limit from 1 to 100 and a nonnegative offset')
         uri = args.db.absolute().as_uri() + ('?mode=rw' if writing else '?mode=ro')
-        if writing and not args.db.exists():
+        if args.operation == 'apply' and not args.db.exists():
             if args.dry_run:
                 uri = ':memory:'
             else:
@@ -387,7 +380,21 @@ def run(args: argparse.Namespace) -> int:
             db.row_factory = sqlite3.Row
             db.execute('PRAGMA foreign_keys=ON')
             db.execute('BEGIN IMMEDIATE' if writing else 'BEGIN')
-            output = execute(db, args)
+            version = store.schema_version(db)
+            if args.operation in ('migrate', 'snapshot'):
+                output = store.copy_registry(db, args.output, namespace, migrate=args.operation == 'migrate')
+            else:
+                if not version:
+                    if args.operation != 'apply':
+                        raise ValueError('Empty registry: apply a manifest first')
+                    store.initialize(db)
+                if version == 1:
+                    v2_only = ('namespaces', 'history', 'proposals', 'mentions')
+                    if writing or namespace != 'default' or args.operation in v2_only:
+                        raise ValueError('Read-only v1 registry: migrate --output NEW_DB before using v2 features')
+                else:
+                    store.bind(db, namespace)
+                output = execute(db, args)
     except (OSError, ValueError, sqlite3.Error, OverflowError) as exc:
         print(f'knowledge: {exc}', file=sys.stderr)
         return 1
@@ -398,8 +405,33 @@ def run(args: argparse.Namespace) -> int:
 def register(sub: Any) -> None:
     cmd = sub.add_parser('knowledge', help='link document citations to stable entities, concepts and K facts')
     cmd.add_argument('--db', type=Path, required=True, help='dedicated local registry, not a kf or artifact database')
+    cmd.add_argument('--namespace', default='default', help='isolated K module and entity scope')
     cmd.set_defaults(func=run)
     actions = cmd.add_subparsers(dest='operation', required=True)
+    actions.add_parser('namespaces', help='list isolated namespaces and K modules')
+    history = actions.add_parser('history', help='show changes and decision history in this namespace')
+    for name, detail in [('migrate', 'copy a v1 registry to a new v2 file'),
+                         ('snapshot', 'back up the entire registry into a new file')]:
+        actions.add_parser(name, help=detail).add_argument('--output', type=Path, required=True)
+    scan = actions.add_parser('discover', help='queue possible entity aliases from one registered source')
+    scan.add_argument('--doc', required=True)
+    scan.add_argument('--dry-run', action='store_true', help='preview candidates without saving proposals')
+    manual = actions.add_parser('propose', help='submit a source-backed alias for review')
+    for option in ('doc', 'entity', 'alias', 'quote', 'actor', 'reason'):
+        manual.add_argument('--' + option, required=True)
+    manual.add_argument('--page', type=int, required=True)
+    manual.add_argument('--dry-run', action='store_true')
+    evidence = actions.add_parser('mentions', help='list all source mentions for one alias proposal')
+    evidence.add_argument('id', type=int)
+    proposals = actions.add_parser('proposals', help='list pending alias suggestions and source evidence')
+    proposals.add_argument('--doc')
+    proposals.add_argument('--history', action='store_true', help='include decisions and superseded proposals')
+    review = actions.add_parser('review', help='decide or reopen one alias proposal explicitly')
+    review.add_argument('id', type=int)
+    review.add_argument('action', choices=['accept', 'reject', 'reopen'])
+    review.add_argument('--version', type=int, required=True)
+    review.add_argument('--actor', required=True)
+    review.add_argument('--reason', required=True)
     p = actions.add_parser('apply', help='atomically import a reviewed JSON manifest (see docs/knowledge.md)')
     p.add_argument('manifest', type=Path)
     p.add_argument('--dry-run', action='store_true', help='validate without committing registry changes')
@@ -419,7 +451,7 @@ def register(sub: Any) -> None:
     page.add_argument('--page', type=int, required=True)
     for p in (docs, lookup):
         p.add_argument('--history', action='store_true', help='include superseded revisions')
-    for p in (docs, lookup, preview, inspect):
+    for p in (docs, lookup, preview, inspect, history, proposals, evidence):
         p.add_argument('--limit', type=int, default=20)
         p.add_argument('--offset', type=int, default=0)
     lookup.add_argument('--concept')

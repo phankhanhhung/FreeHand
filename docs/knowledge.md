@@ -2,8 +2,8 @@
 
 `freehand knowledge` connects the [Fastpath page index](fastpath.md) to the plain-text form interface of
 `kf` (kfoundation). It does not run a model, infer identity, approve claims, or modify the K engine's store.
-Use a **separate SQLite file per project and target K module**, local to a trust boundary. Point `--db` at a new
-path, not at `kf --db` or a page cache. Modules imported by the target module can still supply types and rules.
+Use a **separate SQLite file per trust boundary**, not `kf --db` or a page cache. Use one namespace per
+case and target K module. A module can import other K modules. A namespace is not an access-control boundary.
 
 ## Start with the bundled skill
 
@@ -21,6 +21,83 @@ revisions, including documents without links. `same_content` matches the bytes e
 `--doc` ID can have different content. Use `current_revision` when reviewing a replacement; never treat a path
 match alone as proof of identity. `links` is a count, not a guarantee of complete coverage. Page through results
 with `--limit` and `--offset`. Use `suggest` to find possible names in new content; these are not approvals.
+
+## Registry v2: isolate cases and keep the original database
+
+A new database starts in v2. Existing v1 registries remain readable in the default namespace. To update one,
+copy it to a **new** file first. The migration requires only the database, not the original document files.
+
+```bash
+freehand knowledge --db old.sqlite --namespace case02 migrate --output cases.sqlite
+freehand knowledge --db cases.sqlite namespaces
+reg() { freehand knowledge --db cases.sqlite --namespace case02 "$@"; }
+reg history
+reg snapshot --output before-review.sqlite
+```
+
+`migrate` takes a consistent read of v1 and checks integrity and references before publishing the new file.
+`snapshot` copies the whole database (all namespaces) to a new file, without changing the schema. Neither
+command overwrites existing outputs. For rollback, stop writers, keep the newer DB and point `--db` at the
+original or a copy of the desired snapshot. A snapshot includes decisions, not the source files or external K code.
+The application can recreate the Fastpath index from unchanged originals. Keep backups private.
+
+The first `apply` in each namespace binds it to its manifest module. The default name is `default`. Supply the
+same `--namespace` **before** each subcommand. The same alias, local variable, document ID and entity ID can mean
+entirely different things in different cases. `form`, `find`, `proposals`, reviews and history never join namespaces.
+Use different files for independent owners. `history` logs changes including review version, reason, timestamp
+and actor. The actor on this local command is a supplied audit label, **not authenticated identity**. Filesystem
+access is the trust boundary. Alias review does not approve any K fact or replace kfoundation authority checks.
+
+## Discover and review entity names
+
+Register known entity labels and documents first. A source may initially have `links: []`. Use `suggest FILE`
+for literal names already known. To look for previously unknown aliases anchored to a known entity, use:
+
+```bash
+reg discover --doc contract --dry-run
+reg discover --doc contract
+reg proposals --doc contract
+reg mentions 1                          # use the actual proposal ID
+reg proposals --history
+```
+
+`discover` scans the registered, hash-checked source via Fastpath. No model or network access is required. It
+looks for definitions such as `Long Name (LN)`, `Bên giao thầu (CĐT): Company`, registered contact lines, email
+display names, initials, diacritic and company-suffix variants and single-letter spelling differences in long
+multi-word names. Fuzzy matching skips numbers and long lines (over 4096 characters). This is a heuristic, not
+proof of identity. An email can be shared, a transliteration ambiguous, a role specific to a single contract.
+Only manifest names seed discovery, never newly accepted suggestions. No cascading guesses.
+
+A scan reports at most 20 example proposals, plus counts of newly recorded proposals and mentions. `--dry-run`
+rolls back the registry transaction. Repeating a scan adds no duplicate evidence. A proposal is scoped to an
+entity, normalized alias, source and revision. Each hit records physical page, character offset of the source
+line, a SHA-256 line hash, the detection rule and an excerpt. Manual hits use the quotation offset and hash.
+`proposals` previews up to five hits per proposal; `mentions ID` pages through all hits. Follow `next_offset`
+with `--offset` (also supported by `history`). `proposals --history` includes decided, suppressed and stale rows.
+
+A reviewer can also consider an explicitly submitted alias. Use the exact alias inside a single-line quote:
+
+```bash
+reg propose --doc contract --entity @client --alias 'Investor' --page 1 --quote 'Investor: North Company' \
+  --actor author --reason 'Named role in the contract' --dry-run
+```
+
+Omit `--dry-run` to submit, **not** approve. Use the proposal ID and current version returned by `proposals`.
+The following are alternatives for a human reviewer, not commands to run on an unknown proposal:
+
+```bash
+reg review 1 accept --version 1 --actor reviewer --reason 'Verified party and scope in signed contract'
+reg review 2 reject --version 1 --actor reviewer --reason 'Different legal entities'
+reg review 1 reopen --version 2 --actor reviewer --reason 'Recheck the supporting evidence'
+```
+
+Only accepted aliases on current document revisions participate in lookup. Accepting checks the source bytes
+again and refuses name collisions. Replacing the source revision or reopening the decision removes that
+alias from future lookups, without rewriting historical ID links or previously generated K files. Rejection
+suppresses the same alias/entity pair within that namespace, even across documents, until reopened. It does not
+assert a universal fact about unrelated cases. A stale decision version is refused. Previously queued aliases
+cannot bypass review by being added to the manifest. The UI, semantic concept matching and K authority are
+separate from this CLI workflow.
 
 ## Reproducible two-source example
 
