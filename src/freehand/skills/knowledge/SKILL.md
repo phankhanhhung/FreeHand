@@ -129,3 +129,10 @@ không cần DB hay kf, không tự duyệt. Không dùng module hiện tại đ
 chỉ là ứng viên; không có đường không có nghĩa là không ảnh hưởng. Chỉ dùng `--replay-reviewed` khi được phép dùng
 `--trust` trong bộ nhớ cho cả hai mô hình. Báo trạng thái/giá trị hai bên, tiền đề thực dùng, nguồn và dòng chưa dịch;
 phân biệt kết luận đổi, căn cứ đổi và kết quả chưa xác định. Không sửa kho theo báo cáo này.
+
+## 8. Mở Workbench cho người duyệt (Phase 6)
+
+`reg workbench --launch-file OPEN.html` mở web cục bộ, chỉ đọc, trong đúng DB và namespace. Chọn tệp mới, riêng tư;
+không ghi URL riêng vào log hoặc chia sẻ launch file. Có thể gắn `--impact-report REPORT.json` từ Phase 5. Dùng
+hàng đợi để đối chiếu hai trích dẫn và trang nguồn; phân biệt báo cáo tác động đã lưu với dự đoán khi chấp nhận.
+Chỉ bật `--review-as NAME` khi người dùng muốn trực tiếp duyệt (demo dùng bản sao); không quyết định thay họ.

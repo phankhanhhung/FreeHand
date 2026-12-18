@@ -388,3 +388,43 @@ freehand impact first_build revised_build --replay-reviewed > replay.json
 
 This is a pairwise, offline report for one compiled document and its imported K code. It is not a registry-wide
 invalidation service, a watcher, or evidence that unmodeled prose has no consequences in the real world.
+
+## Open Knowledge Workbench (Phase 6)
+
+```bash
+freehand knowledge --db project.sqlite --namespace case02 workbench --launch-file open-local.html
+```
+
+Open the new, private HTML launcher and follow **Mở Workbench**. The command runs in the foreground until Ctrl+C.
+Without `--launch-file` it prints the private loopback URL; do not log or share it. A new process uses a new
+random URL. `--port N` chooses a local port, **not** a public listener. Only trust private launcher files you
+created. A launcher is a bearer capability, not a user account. Any holder with access to the listener has the
+rights of this instance. A launcher must not exist beforehand; remove or archive old launchers yourself.
+
+The Workbench serves one operator-selected v2 registry and namespace, independently of chat. There is no model,
+remote upload, arbitrary filesystem browser, database switcher or third-party script. Reads open SQLite in
+read-only mode. Document versions and evidence links lead to the extracted physical page, not an embedded PDF
+viewer; source bytes must still match the recorded hash. Viewing or approving a source can build the normal
+local Fastpath plaintext cache. The conflicting-values panel compares raw value strings on current citations
+for the same entity/property concept; different periods, units or equivalent numeric spellings need human review.
+
+The review queue shows alias mentions and concept definitions side by side. Pending and historical views are
+separate. A supported conversion can show its generated K proposition; the server does not execute a proof.
+To allow human decisions, restart explicitly against the intended DB (prefer a copy for demonstrations):
+
+```bash
+freehand knowledge --db review-copy.sqlite --namespace case02 workbench \
+  --review-as 'Chi' --impact-report reviewed-impact.json --launch-file open-review.html
+```
+
+`--review-as` enables only individual `accept`, `reject` and `reopen` decisions with a version and reason.
+It records the **operator-supplied label**, not authenticated identity. The same registry functions as the CLI
+perform validation, hash checks for approval, and atomic audit writes. A stale form fails; reopen the record
+before deciding again. There is no batch approval. Approving a concept comparison does not modify facts or K.
+The optional, trusted JSON report is pinned by namespace, module, document ID and at least one registered content
+hash. It is a historical report, **not** a prediction of what clicking Accept will do. Questions show saved
+results and used premises when present. For changed facts with evidence in the report, the matching document
+hash can link back to its page. An unregistered hash is labeled, never substituted with a different version.
+
+Use the CLI for imports, compiler runs, generating proposals, snapshots, migration and impact replays. The web
+interface has no route to run shell commands, `apply` a manifest, or use `kf --trust` on behalf of a reviewer.

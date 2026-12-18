@@ -1,0 +1,187 @@
+"""Registry workbench integration. Decisions only in disposable offline fixtures."""
+import contextlib
+import hashlib
+import http.client
+import json
+import threading
+from urllib.parse import urlencode
+
+import pytest
+
+from freehand import cli, knowledge_workbench as wb
+import test_web_e2e as e2e
+
+chrome_page = e2e.chrome_page
+ENTRIES = {}
+
+
+@pytest.fixture
+def case(tmp_path, capsys):
+    path = tmp_path / 'reg.sqlite'
+
+    def reg(*args, ns='case'):
+        result = cli.main(['knowledge', '--db', str(path), '--namespace', ns, *map(str, args)])
+        out, err = capsys.readouterr()
+        assert result == 0, err
+        return json.loads(out)
+
+    terms = dict(module='policy', entities=[dict(id='p', label='Panel A', type='Trial')],
+                 concepts=[dict(id='n', label='Count', type='Trial', property='count'),
+                           dict(id='a', label='Rate A', type='Trial'), dict(id='b', label='Rate B', type='Trial')])
+    sig = dict(measure='adoption', period='pilot', scope=['all'], unit='percent', value_type='Real', exclusions=[],
+               formula='100 * done / total')
+    docs = []
+    for key, value, concept, signature in [('A', '40', 'a', sig), ('B', '50', 'b', dict(sig, unit='fraction',
+                                                                                        formula='done / total'))]:
+        quote = f'Panel A (Group A): {value}'
+        label = f'Definition {key}: <example>'
+        f = tmp_path / f'{key}.txt'
+        f.write_text(quote + '\n' + label, encoding='utf-8')
+        docs.append(dict(id=key, path=f.name, links=[dict(page=1, quote=quote, entity='@p', concept='@n', value=value),
+                                                     dict(page=1, quote=label, concept='@'+concept,
+                                                          signature=signature)]))
+    m = tmp_path / 'manifest.json'
+    m.write_text(json.dumps(dict(terms, documents=docs)), encoding='utf-8')
+    reg('apply', m)
+    reg('align', 1, 2, '--queue')
+    reg('propose', '--actor', 'author', '--reason', 'candidate', '--alias', 'Group A', '--entity', '@p',
+        '--doc', 'A', '--quote', 'Panel A (Group A)', '--page', 1)
+    m.write_text(json.dumps(dict(module='policy', entities=[dict(id='other', label='Other namespace', type='Trial')])))
+    reg('apply', m, ns='other')
+    return path, reg
+
+
+@contextlib.contextmanager
+def serve(app):
+    with wb.make_server(app) as httpd:
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            ENTRIES[httpd.server_port] = app.entry
+            yield httpd.server_port
+        finally:
+            ENTRIES.pop(httpd.server_port)
+            httpd.shutdown()
+            thread.join(timeout=10)
+
+
+def request(port, route, data=None, *, private=True, **headers):
+    if private:
+        route = '/' + ENTRIES[port] + route
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+    if data is not None:
+        headers = dict({'Content-Type': 'application/x-www-form-urlencoded', 'Origin': f'http://127.0.0.1:{port}'},
+                       **headers)
+    try:
+        conn.request('GET' if data is None else 'POST', route, None if data is None else urlencode(data), headers)
+        res = conn.getresponse()
+        return res.status, res.read().decode(), res.headers
+    finally:
+        conn.close()
+
+
+def form(app, **opts):
+    return dict(dict(token=app.token, kind='alias', id='1', version='1', action='accept', reason='checked'), **opts)
+
+
+def test_read_only_navigation_conflicts_and_source(case, tmp_path):
+    path, reg = case
+    before = path.read_bytes()
+    app = wb.Workbench(path, 'case')
+    with serve(app) as port:
+        for route, match in [('/', 'Chỉ đọc'), ('/terms?q=Count', '@n'), ('/conflicts', '2 trích dẫn'),
+                             ('/evidence?entity=p&concept=n', 'tr. 1'), ('/queue?kind=alias', 'Group A'),
+                             ('/item?kind=alignment&id=1', 'convertible'), ('/proof?id=1', 'proposition SameRate'),
+                             ('/item?kind=alias&id=1', 'Group A'), ('/documents', 'hiện hành'), ('/history', 'author')]:
+            status, body, headers = request(port, route)
+            assert status == 200 and match in body and 'no-store' in headers['Cache-Control']
+            assert '<form method="post"' not in body and 'Other namespace' not in body
+        args = dict(doc='A', revision=1, page=1, sha256=hashlib.sha256((tmp_path / 'A.txt').read_bytes()).hexdigest())
+        url = '/source?' + urlencode(args)
+        assert 'Definition A: &lt;example&gt;' in request(port, url)[1]
+        assert request(port, '/review', form(app))[0] == 403
+        (tmp_path / 'A.txt').write_text('new', encoding='utf-8')
+        assert request(port, url)[0] == 400
+    assert path.read_bytes() == before
+    assert reg('proposals')['results'][0]['status'] == 'pending'
+
+
+def test_versioned_form_one_decision_with_audit_and_reopen(case):
+    path, reg = case
+    app = wb.Workbench(path, 'case', 'test-reviewer')
+    with serve(app) as port:
+        status, _, headers = request(port, '/review', form(app))
+        assert status == 303 and headers['Location'] == 'item?kind=alias&id=1'
+        assert reg('entity', 'Group A')['results'][0]['id'] == 'p'
+        assert request(port, '/review', form(app, action='reject'))[0] == 409
+        assert request(port, '/review', form(app, version=2, action='reopen'))[0] == 303
+        assert not reg('entity', 'Group A')['results']
+        changes = reg('history')['results'][:2]
+        assert [r['actor'] for r in changes] == ['test-reviewer'] * 2
+        assert [r['details']['status'] for r in changes] == ['pending', 'accepted']
+        assert request(port, '/review', form(app, version=3, action='reject'))[0] == 303
+        assert 'Group A' in request(port, '/queue?kind=alias&history=1')[1]
+
+
+def test_write_requires_own_form_origin_and_supported_action(case):
+    path, reg = case
+    app = wb.Workbench(path, 'case', 'test-reviewer')
+    with serve(app) as port:
+        assert request(port, '/terms', private=False)[0] == 404
+        assert request(port, '/', Host='localhost')[0] == 403
+        assert request(port, '/review', form(app, token=''), Origin='null')[0] == 403
+        assert request(port, '/review', form(app, token=''))[0] == 403
+        assert request(port, '/review', form(app, reason=''))[0] == 409
+        assert request(port, '/review', form(app, action='publish'))[0] == 409
+    assert reg('proposals')['results'][0]['version'] == 1
+
+
+def test_hash_check_on_approval_and_namespace_boundary(case, tmp_path):
+    path, reg = case
+    with serve(wb.Workbench(path, 'other', 'local')) as port:
+        assert request(port, '/item?id=1&kind=alias')[0] == 400
+        assert request(port, '/item?id=1&kind=alignment')[0] == 400
+        assert 'Other namespace' in request(port, '/terms')[1]
+        assert 'Panel A' not in request(port, '/terms')[1]
+    app = wb.Workbench(path, 'case', 'local')
+    (tmp_path / 'A.txt').write_text('new', encoding='utf-8')
+    with serve(app) as port:
+        for kind in ('alignment', 'alias'):
+            assert request(port, '/review', form(app, kind=kind))[0] == 409
+    assert reg('alignments')['results'][0]['status'] == reg('proposals')['results'][0]['status'] == 'pending'
+
+
+def test_impact_report_pinned_to_registry_and_version(case, tmp_path):
+    path, _ = case
+    digest = hashlib.sha256((tmp_path / 'A.txt').read_bytes()).hexdigest()
+    before = dict(namespace='case', module='policy', doc='A', sha256=digest)
+    report = dict(before=before, after=dict(before, sha256='0'*64), replayed=True, questions=[dict(
+        question='p.count', status='changed', before=dict(used_facts={'g1': 'p.count'}), after=dict(
+            used_facts={'g1': 'p.count'}))], changes={'facts': {'p.count': {'before': [dict(page=1, quote='40')],
+                                                                         'after': [dict(page=1, quote='50')]}}})
+    src = tmp_path / 'report.json'
+    src.write_text(json.dumps(report))
+    with serve(wb.Workbench(path, 'case', impact=src)) as port:
+        status, text, _ = request(port, '/impact?q=p.count')
+        assert status == 200 and digest in text and 'phiên bản chưa có trong kho' in text
+        assert text.count('href="source?') == 1
+    with pytest.raises(ValueError, match='does not match'):
+        wb.Workbench(path, 'other', impact=src)
+
+
+def test_chrome_alignment_review_and_audit(case, chrome_page):
+    path, reg = case
+    with serve(wb.Workbench(path, 'case', 'reviewer-browser')) as port:
+        root = f'http://127.0.0.1:{port}/{ENTRIES[port]}'
+        chrome_page.navigate(root + '/item?kind=alignment&id=1')
+        assert chrome_page.eval("document.querySelectorAll('.pair article').length") == 2
+        chrome_page.eval("document.querySelector('input[name=reason]').value='verified source comparison'; "
+                         "document.querySelector('button[value=accept]').click()")
+        chrome_page.wait_for("document.querySelector('button[value=reopen]') !== null")
+        assert reg('alignments')['results'][0]['status'] == 'accepted'
+        chrome_page.eval("document.querySelector('input[name=reason]').value='reread'; "
+                         "document.querySelector('button[value=reopen]').click()")
+        chrome_page.wait_for("document.querySelector('button[value=accept]') !== null")
+        chrome_page.navigate(root + '/history')
+        assert 'reviewer-browser' in chrome_page.eval('document.body.textContent')
+        assert not chrome_page.exceptions

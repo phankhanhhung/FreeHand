@@ -453,7 +453,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def register(sub: Any) -> None:
-    from freehand import knowledge_compile
+    from freehand import knowledge_compile, knowledge_workbench
 
     cmd = sub.add_parser('knowledge', help='link document citations to stable entities, concepts and K facts')
     cmd.add_argument('--db', type=Path, required=True, help='dedicated local registry, not a kf or artifact database')
@@ -461,6 +461,7 @@ def register(sub: Any) -> None:
     cmd.set_defaults(func=run)
     actions = cmd.add_subparsers(dest='operation', required=True)
     knowledge_compile.register(actions)
+    knowledge_workbench.register(actions)
     actions.add_parser('namespaces', help='list isolated namespaces and K modules')
     history = actions.add_parser('history', help='show changes and decision history in this namespace')
     for name, detail in [('migrate', 'copy a v1 registry to a new v2 file'),
