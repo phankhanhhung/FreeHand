@@ -145,13 +145,43 @@ def proposal(ir, packet, answer):
                 quote=text, span=Location(b).range(start, start+len(text)), raw=q[0]['raw'], unit=q[0]['unit'])
 
 
+def prompt_input(packet):
+    return document_ir.encode({k: packet[k] for k in ('anchor', 'anchor_quote', 'blocks')})
+
+
+def through_connection(args, letters, packet, digest, report):
+    from freehand import model_request
+
+    try:
+        conn = model_request.resolve(args.connection)
+    except model_request.RequestError as exc:
+        return dict(report, status='connection_unavailable', connection_calls=0, error=str(exc))
+    consent = document_ir.fingerprint(dict(packet=digest, route=conn.stamp(), prompt=PROMPT))
+    report.update(connection=conn.public(), consent_sha256=consent, connection_calls=0)
+    # A saved loopback gateway can relay requests off-machine too. Consent applies to every saved route.
+    if args.allow_remote_source != consent:
+        return dict(report, status='source_consent_required')
+    report['connection_calls'] = 1
+    try:
+        result = model_request.complete(conn, PROMPT, prompt_input(packet),
+                                        allow_remote=args.allow_remote_source == consent, cap=1024)
+    except model_request.RequestError as exc:
+        return dict(report, status='connection_unavailable', error=str(exc))
+    try:
+        rec = parse_object(result['text'])
+        citation = proposal(letters, packet, rec)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return dict(report, status='connection_response_rejected')
+    return dict(report, status='proposal_only' if citation['status'] == 'proposed' else citation['status'],
+                model_answer=rec, proposal=citation, usage=result['usage'], served_model=result['model'])
+
+
 def local(port, name, packet):
     # A literal loopback connection: no environment proxy, redirects, provider settings, tools or credentials.
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=35)
     payload = dict(model=name, temperature=0, max_tokens=224, stream=False,
                    response_format={'type': 'json_object'}, messages=[{'role': 'system', 'content': PROMPT},
-                       {'role': 'user', 'content': document_ir.encode({k: packet[k] for k in
-                                                                     ('anchor', 'anchor_quote', 'blocks')})}])
+                       {'role': 'user', 'content': prompt_input(packet)}])
     try:
         conn.request('POST', '/v1/chat/completions', body=document_ir.encode(payload).encode('utf-8'),
                      headers={'Content-Type': 'application/json'})
@@ -218,6 +248,8 @@ def focus(args, letters, rules_hash, rows, scratch):
             raise ValueError('No cited price to use in this explicitly reviewed replay')
         tokens[side] = accepted
         return dict(r, status='reviewed_replay', review=accepted, result=ask(exe, scratch, rows, tokens, target))
+    if args.connection:
+        return through_connection(args, letters, packet, digest, r)
     if args.local_port is None:
         return r
     r.update(local_calls=1, local_model=args.model)
@@ -235,8 +267,14 @@ def focus(args, letters, rules_hash, rows, scratch):
 def execute(args):
     if not args.reviewed_screen:
         raise ValueError('Inspect the source screen first; --reviewed-screen uses its textual observations in memory')
-    if (args.local_port is None) != (args.model is None) or (args.reviewed_proposal and args.model):
-        raise ValueError('Supply --local-port and --model together, or use --reviewed-proposal without a model')
+    if (args.local_port is None) != (args.model is None):
+        raise ValueError('Supply --local-port and --model together')
+    if sum(map(bool, (args.model, args.connection, args.reviewed_proposal))) > 1:
+        raise ValueError('Choose only one of a local model, a saved connection, or a reviewed proposal')
+    if args.allow_remote_source is not None:
+        if not args.connection:
+            raise ValueError('--allow-remote-source requires --connection')
+        knowledge.text(args.allow_remote_source, 'consent digest', r'[0-9a-f]{64}')
     if args.model is not None:
         knowledge.text(args.model, 'local model name', r'[-\w./:]{1,100}')
         if not 1 <= args.local_port <= 65535:
@@ -254,7 +292,9 @@ def execute(args):
         result = focus(args, letters, document_ir.fingerprint(rules), rows, Path(root))
     if args.out:
         document_ir.save(args.out, result)
-        return dict(status=result['status'], out=str(args.out), published=False, local_calls=result['local_calls'])
+        info = {k:result[k] for k in ('connection_calls','consent_sha256','connection') if k in result}
+        return dict(status=result['status'], out=str(args.out), published=False, local_calls=result['local_calls'],
+                    **info)
     return result
 
 
@@ -283,4 +323,6 @@ def register(actions):
     p.add_argument('--out', type=Path, help='new private JSON report; contains source excerpts')
     p.add_argument('--local-port', type=int, help='optional local Chat Completions service, literally 127.0.0.1')
     p.add_argument('--model', help='model name on that local service')
+    p.add_argument('--connection', help='session or the exact saved Freehand connection name or ID')
+    p.add_argument('--allow-remote-source', metavar='SHA256', help='approve a previewed window and remote route')
     p.add_argument('--reviewed-proposal', type=Path, help='use one cited price after explicitly reviewing its meaning')

@@ -204,5 +204,7 @@ Xem `"$KF" <lệnh> --help` để biết đủ cờ. Checkout kfoundation có ph
 Vai trò: `owner` (mặc định, đủ quyền), `author` (không duyệt được), `approver`, `editor`, `plugin` (không rút được).
 Thiếu quyền → `E-AUTH`. Đừng tự duyệt thay người dùng trong một kho dùng chung; hỏi trước.
 
-`kf nl "câu hỏi"` dịch ngôn ngữ tự nhiên sang K bằng Claude (cần `ANTHROPIC_API_KEY`); trong harness này nên tự viết
-K rồi `check`, vì bạn kiểm được bản dịch của chính mình.
+`kf nl` dịch câu hỏi tự nhiên thành kịch bản K. Adapter độc lập mặc định dùng Anthropic. Khi cả hai dự án có
+adapter mới, `kf --trust nl --connection session "câu hỏi"` dùng kết nối của phiên Freehand; ngoài phiên dùng
+`--connection "Tên kết nối"`. Kết nối ngoài máy cần `--allow-remote`, chỉ dùng khi có quyền gửi câu hỏi và từ
+vựng module. Vẫn đối chiếu bản K và bản dịch ngược trước khi xác nhận; không đưa trích đoạn hồ sơ riêng tư qua `nl`.

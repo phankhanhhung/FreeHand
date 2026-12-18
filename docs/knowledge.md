@@ -709,3 +709,32 @@ proposed. Status `proposal_only` leaves the K answer unchanged. After inspecting
 scope yourself, run the same question with `--reviewed-proposal proposal.json` **instead of** the local-model
 flags. Review replay pins both D-IR versions, the question, K model and source window and checks the quotation
 again. It calls K, not the model, and saves no knowledge. Use `--out` with a new private filename for each run.
+
+
+#### Reuse a Freehand connection instead of running a local model
+
+Use `--connection session` inside a Freehand tool shell or `--connection 'Saved name'` outside the session.
+This starts a separate text request through the selected connection, without the agent's messages, instructions,
+tools or arbitrary request overrides. Chat Completions, Responses (including the official sign-in route),
+and Anthropic Messages are supported; Copilot is not part of this first adapter. No change to your default
+connection or registry is made. No retry with a different provider or Qwen is performed.
+
+```bash
+# Same FILE, --ir, contract, --line and --reviewed-screen arguments as above:
+freehand document focus <args> --question same-price --connection session --out preview.json
+# Only after reading preview.json and approving its source window and route:
+freehand document focus <args> --question same-price --connection session \
+  --allow-remote-source <consent_sha256 from preview.json> --out proposal.json
+```
+
+If K can answer, no connection is selected or contacted. Otherwise the preview reports the route and exact
+source window without contacting the provider. `--allow-remote-source` pins the two D-IR versions, question,
+window, prompt and effective connection settings. A changed source or route requires new consent. The consent
+step is also required for a saved loopback connection because a local gateway may forward requests elsewhere.
+For a trusted directly operated loopback server, the original `--local-port`/`--model` path is unchanged.
+Refusal, a provider error or an invalid quote leaves the K input open. A found quotation is still `proposed`.
+
+`kf nl --connection session` (with a kfoundation version supporting it) uses the same Freehand connection
+adapter for natural-language queries. It asks for normal K confirmation, not evidence review. For an explicitly
+chosen remote connection, `kf nl --allow-remote` authorizes sending the question and domain vocabulary. Do not
+put private source excerpts into that interface. The commands do not silently reuse the agent's active route.

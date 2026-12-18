@@ -659,6 +659,13 @@ def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
+    if getattr(tracker.agent, "isolated_text", False):
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(),
+                                           _HTTPHandler(), _HTTPSHandler())
     return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler())
 
 
@@ -1062,7 +1069,8 @@ class Chat:
         try:
             out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
         except HTTPStatusError as exc:
-            if exc.status == 400 and "stream_options" in exc.body and body.get("stream_options"):
+            if (not getattr(agent, "isolated_text", False) and exc.status == 400
+                    and "stream_options" in exc.body and body.get("stream_options")):
                 agent._no_stream_options = True
                 body = self.body(agent)
                 agent.sending(body, "messages")
@@ -1226,7 +1234,7 @@ VERTEX = re.compile(r"(?P<root>https?://[^/]+/v1)/projects/(?P<project>[^/]+)/lo
 
 
 def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout: float = 300,
-                     google: bool = False) -> Any:
+                     google: bool = False, isolated: bool = False) -> Any:
     """An SDK client. Loopback addresses (a local gateway, a test double) never go through a proxy: the SDK mounts the
     system proxy for every host, and unlike urllib it ignores the macOS proxy exception list, so 127.0.0.1 would be
     sent to the proxy. A mount of None is httpx's own "no proxy" rule (the same one NO_PROXY produces).
@@ -1236,7 +1244,11 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     the model in the path and the API version in the body."""
     import anthropic
     kwargs: dict[str, Any] = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
-    if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
+    if isolated:
+        # Some SDK versions build their own proxy mounts even with trust_env=False.
+        kwargs["http_client"] = anthropic.DefaultHttpxClient(
+            follow_redirects=False, trust_env=False, mounts={"all://": None, "http://": None, "https://": None})
+    elif urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
         kwargs["http_client"] = anthropic.DefaultHttpxClient(
             mounts={"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None})
     vertex = VERTEX.fullmatch(base_url) if google else None
@@ -1541,7 +1553,8 @@ class Anthropic:
             need = f"set {env}" if env else 'name the variable that holds the key for this address ("api_key_env")'
             raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message": need}}))
         client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
+                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google",
+                                  **({"isolated": True} if getattr(agent, "isolated_text", False) else {}))
         params = self.params(agent)
         points = self.cache_points(agent.request_ends, params["messages"])
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)

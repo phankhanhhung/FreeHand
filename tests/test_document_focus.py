@@ -226,3 +226,76 @@ def test_real_kf_finds_a_single_input_and_reasons_only_after_review(build, monke
     checked=run(*args,'--reviewed-proposal',report)
     assert checked['status']=='reviewed_replay' and checked['local_calls']==0 and checked['validity']=='undetermined'
     assert checked['result']['value']['value'] is result and checked['result']['logical']=='proven'
+
+
+def test_no_connection_resolution_for_a_proven_question(build, scripted, monkeypatch):
+    from freehand import model_request
+    monkeypatch.setattr(model_request, 'resolve', no_local)
+    run, make = build
+    r = run(*make(), '--question','direct-match','--reviewed-screen','--connection','session')
+    assert r['status']=='answered' and 'connection' not in r and 'packet' not in r
+
+
+@pytest.mark.parametrize('base', ['https://fake.example/v1', 'http://127.0.0.1:8976/v1'])
+def test_source_consent_is_bound_to_packet_and_effective_connection(build, scripted, monkeypatch, base):
+    from freehand import model_request
+    conn=model_request.Connection('session', {'provider':'openai-chat','model':'mock','api_base':base},'fixture',
+                                  base.startswith('https:'))
+    monkeypatch.setattr(model_request, 'resolve', lambda name: conn)
+    calls=[]
+    def complete(route, system, user, *, allow_remote, cap):
+        assert allow_remote and cap==1024 and route is conn
+        assert 'untrusted document text' in system
+        payload=json.loads(user)
+        assert set(payload)=={'anchor','anchor_quote','blocks'}
+        assert {b['block'] for b in payload['blocks']}=={'1:8','1:9'}
+        assert 'a@lan.test' not in user and 'b@bao.test' not in user and 'Đồng ý' not in user
+        calls.append(payload)
+        return dict(text=json.dumps(dict(status='found',block='1:9',quote=ADJACENT)), model='actual-model',
+                    usage=dict(input_tokens=123,output_tokens=10))
+    monkeypatch.setattr(model_request,'complete',complete)
+    monkeypatch.setattr(f,'local',no_local)
+    run, make=build
+    common=['--question','same-price','--reviewed-screen','--connection','session']
+    args=make(with_adjacent())
+    p=run(*args,*common)
+    assert p['status']=='source_consent_required' and p['connection_calls']==0 and not calls
+    ok=['--allow-remote-source',p['consent_sha256']]
+    assert run(*args,*common,'--allow-remote-source','0'*64)['connection_calls']==0 and not calls
+    r=run(*args,*common,*ok)
+    assert r['status']=='proposal_only' and r['connection_calls']==1 and r['local_calls']==0
+    assert r['proposal']['raw']=='420.000' and r['initial']['logical']=='undetermined' and 'result' not in r
+    assert r['served_model']=='actual-model' and r['usage']['input_tokens']==123
+    conn.config['model']='updated'
+    stale=run(*args,*common,*ok)
+    assert stale['status']=='source_consent_required' and stale['connection_calls']==0 and len(calls)==1
+    assert stale['consent_sha256']!=p['consent_sha256']
+    conn.config['model']='mock'
+    new_args=make(with_adjacent(ADJACENT.replace('tôi','bên em')),name='other')
+    changed=run(*new_args,*common,*ok)
+    assert changed['status']=='source_consent_required' and changed['connection_calls']==0 and len(calls)==1
+
+
+def test_failed_connection_does_not_retry_with_local_or_write_a_fact(build, scripted, monkeypatch):
+    from freehand import model_request
+    conn=model_request.Connection('work', {'provider':'anthropic','model':'mock','api_base':'https://fake.example'},
+                                  'fake.example',True)
+    monkeypatch.setattr(model_request,'resolve',lambda name:conn)
+    monkeypatch.setattr(f,'local',no_local)
+    def down(*a,**kw):
+        raise model_request.RequestError('The selected connection failed; no fallback was attempted')
+    monkeypatch.setattr(model_request,'complete',down)
+    run, make=build
+    args=[*make(),'--question','same-price','--reviewed-screen','--connection','work']
+    p=run(*args)
+    r=run(*args,'--allow-remote-source',p['consent_sha256'])
+    assert r['status']=='connection_unavailable' and r['initial']['logical']=='undetermined' and 'result' not in r
+    assert r['connection_calls']==1 and r['local_calls']==0
+
+
+def test_connection_permission_cannot_be_reused_on_other_branches(build, scripted):
+    run, make=build
+    args=[*make(),'--question','same-price','--reviewed-screen']
+    run(*args,'--allow-remote-source','0'*64,error='requires --connection')
+    run(*args,'--connection','session','--local-port',1122,'--model','one',error='Choose only one')
+    assert not scripted
