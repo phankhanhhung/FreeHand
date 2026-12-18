@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+from pathlib import Path
 import threading
 import time
 import urllib.parse
@@ -410,7 +411,7 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
     assert len(bodies) == 2 and all('"input_image"' in json.dumps(b["input"]) for b in bodies)
 
 
-def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):
+def test_file_picker_sends_text_contents_and_uploads_documents(tmp_path, isolated_home, page):
     srv = FakeResponses([[say("read it")]])
     notes = tmp_path / "notes.py"
     notes.write_text("print('```')\n")
@@ -421,18 +422,20 @@ def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_pa
         doc = page.call("DOM.getDocument")["root"]["nodeId"]
         node = page.call("DOM.querySelector", {"nodeId": doc, "selector": "#file"})["nodeId"]
         page.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(notes), str(pdf)]})
-        page.wait_for("document.querySelectorAll('#thumbs .file').length === 2")
-        page.wait_for("$('toasts').textContent.includes('only images and text files')")
+        page.wait_for("view.files.length === 2 && !pendingAttachments().length")
+        uploaded = next(f for f in page.eval("view.files") if f.get("path"))
+        assert uploaded["uploaded"] is True
+        assert uploaded["path"] != str(pdf)
+        assert Path(uploaded["path"]).read_bytes() == pdf.read_bytes()
+        assert "Uploaded file" in page.eval("$('thumbs').textContent")
         send(page, "look at this")
-        page.wait_for("$('notice').textContent.includes('Remove or reattach')")
-        assert not srv.requests
-        assert page.eval("input.value") == "look at this"
-        page.eval("$('thumbs').querySelector('.bad button').click(); send()")
         page.wait_for("document.body.innerText.includes('read it')")
     finally:
         stop(httpd, srv)
     sent = srv.requests[0]["input"][0]["content"][0]["text"]
-    assert sent.endswith("look at this\n\nnotes.py:\n````py\nprint('```')\n````")   # a fence longer than its own
+    assert "look at this\n\n" in sent
+    assert "notes.py:\n````py\nprint('```')\n````" in sent  # a fence longer than its own
+    assert uploaded["path"] in sent
 
 
 def test_older_desktop_bridges_show_file_cards_without_native_previews(tmp_path, isolated_home, page):

@@ -122,13 +122,17 @@ add model tools, change messages, or introduce automatic agent workflows.
 - Images and text files attach their contents. Other desktop files (including spreadsheets and PDFs) appear as
   removable cards with a filename, type and size; macOS/Windows add a system thumbnail when available. They send
   a local file reference, not the thumbnail or binary contents. The full path is in the card's tooltip, not the
-  editable message; hold Shift while dropping to insert the path as text instead. Browser-only drops of binary
-  files still require placing the file in the project and mentioning it with **@**.
+  editable message; hold Shift while dropping to insert the path as text instead. In a browser, other files
+  (up to 20 MB each) are uploaded from the client to the server, even when the browser runs on Windows and the
+  server runs in WSL. The model receives the saved server path, never a client path. Copies live under
+  `$FREEHAND_HOME/uploads` (default `~/.freehand/uploads`) so drafts, queues and history survive restarts. Removing
+  a card detaches it from the draft; it does not delete the saved copy. Delete unneeded copies manually when no
+  draft or conversation needs them.
 - Sent local-file references appear as filename/type pills above the message text, including older conversations
   and after a reload. Only standalone absolute file references are collapsed; prose, shell commands and code blocks
   stay as written. Copy and retry retain the original text/paths; editing and rewinding restore attachment controls.
-- A pending content read blocks sending; remove its chip to cancel it. Native thumbnails never block sending.
-  Attachments stay with their original draft when switching conversations and are restored after a reload.
+- A pending content read or upload blocks sending; remove its chip to cancel it. Native thumbnails never block
+  sending. Attachments stay with their original draft when switching conversations and are restored after a reload.
 - The model picker groups **Favorites**, **Recent** and **All models**. The star on a model's row (shown under the
   pointer, and always on a favorite) adds or removes it; Cmd/Ctrl-D does the same for the highlighted model. Recent
   choices and favorites are local browser preferences, kept per connection, not model configuration or additional

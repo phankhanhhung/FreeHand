@@ -3925,7 +3925,8 @@ function drawThumbs() {
   });
   for (const read of attachmentReads.filter((r) => r.key === draftKey())) {
     const chip = el("span", "file" + (read.error ? " bad" : " reading"));
-    chip.append(el("span", "", read.name), el("small", "", read.error || "Reading contents…"));
+    const status = read.error || (read.upload ? "Uploading…" : "Reading contents…");
+    chip.append(el("span", "", read.name), el("small", "", status));
     const remove = el("button", "", "×");
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove ${read.name}`);
@@ -3963,7 +3964,8 @@ function localFileCard(file, index) {
   const ext = (file.name.match(/\.([a-z0-9]{1,10})$/i) || [])[1];
   const meta = el("small", "file-card-meta");
   const details = [ext?.toUpperCase(), Number.isFinite(file.size) ? fileSize(file.size) : ""].filter(Boolean);
-  meta.append(el("span", "", "Local file"), document.createTextNode(details.length ? " · " + details.join(" · ") : ""));
+  meta.append(el("span", "", file.uploaded ? "Uploaded file" : "Local file"),
+              document.createTextNode(details.length ? " · " + details.join(" · ") : ""));
   info.append(el("span", "file-card-name file-name", file.name), meta);
   const remove = el("button", "icon file-card-remove");
   remove.type = "button";
@@ -3976,7 +3978,9 @@ function localFileCard(file, index) {
   return card;
 }
 
-// A browser cannot tell the page where a binary file lives. Desktop references never read it as text or upload it.
+// Browsers send document bytes to the server; a client path is not a usable server path.
+// Desktop references keep their existing local behavior.
+const UPLOAD_MAX = 20_000_000;
 const TEXT_MAX = 200_000;
 const TEXTISH = new RegExp("\\.(txt|md|markdown|rst|log|csv|tsv|json|jsonl|ya?ml|toml|ini|cfg|conf|env|xml|html?|css|"
   + "scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|m|mm|php|pl|lua|r|sql|sh|bash|"
@@ -4056,6 +4060,17 @@ async function imageCopy(file, read, budget) {
                                 mime: blob.type, data, url: URL.createObjectURL(blob) };
 }
 
+async function uploadFile(file, read) {
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("Could not read this file"));
+    reader.readAsDataURL(file);
+  });
+  if (read.cancelled) return;
+  return api("/api/uploads", { name: file.name, data });
+}
+
 function attach(files, asPaths = false) {
   const paths = [], key = draftKey(), texts = view.files, images = view.images;
   // Hold the original draft's arrays, not view: a slow file read must never land in another conversation.
@@ -4084,25 +4099,22 @@ function attach(files, asPaths = false) {
         }
         continue;
       }
-      attachmentReads.push({ key, name: file.name, error: "Requires a local file path" });
-      toast(`${file.name}: only images and text files go with a message here. Put it in the project and mention `
-        + "it with @, or attach it as a local file in the desktop app");
-      continue;
     }
-    const read = { key, name: file.name || "image", image };
+    const read = { key, name: file.name || "image", image, upload: !text && !image };
     attachmentReads.push(read);
-    const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
+    const limit = image ? (view.overview?.image_input_max || 20e6) : text ? TEXT_MAX : UPLOAD_MAX;
     if (file.size > limit) { read.error = `Too large · limit ${fileSize(limit)}`; continue; }
     if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
       read.error = "Eight images at most";
       continue;
     }
-    const promise = text ? file.text() : readImage(file, read);
+    const promise = text ? file.text() : image ? readImage(file, read) : uploadFile(file, read);
     promise.then((data) => {
       if (read.cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
       if (text) texts.push({ name: file.name, size: file.size, text: data });
-      else images.push(data);
+      else if (image) images.push(data);
+      else texts.push(data);
       draftFiles[key] = texts;
       draftImages[key] = images;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);

@@ -65,6 +65,7 @@ PING_S = 15.0                  # a comment line this often keeps an idle event s
 TICKET_TTL_S = 1800.0          # a short-lived, path-scoped ticket for URLs that cannot carry an Authorization header
 TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
 BODY_MAX = 64_000_000          # a message may carry a few images
+UPLOAD_MAX = 20_000_000        # one browser document, sent separately from the message
 IMAGE_MAX = attachments.OUTPUT_MAX       # prepared attachments and local file previews
 FILES_MAX = 20000              # files looked through for an @ mention
 # what the page may change in config.json, and the values each takes (None: back to the default)
@@ -98,6 +99,43 @@ DOWNLOAD_MAX = 100_000_000
 TEXT_PREVIEW_MAX = 2_000_000
 
 
+def uploads_dir() -> Path:
+    # Drafts exist before a session does; keep uploads across server restarts and history/queue restores.
+    return auth.home() / "uploads"
+
+
+def store_upload(data: dict[str, Any]) -> dict[str, Any]:
+    name, encoded = data.get("name"), data.get("data")
+    if not isinstance(name, str) or not isinstance(encoded, str):
+        raise ApiError(400, "Give a filename and base64 file contents.")
+    # Never treat a client path as a server destination, including Windows paths on a Linux server.
+    name = re.split(r"[/\\]", name)[-1]
+    name = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', "_", name).strip(" .")
+    if not name or len(name.encode("utf-8")) > 240:
+        raise ApiError(400, "The filename is empty or too long.")
+    if re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", name, re.I):
+        name = "_" + name
+    if len(encoded) > 4 * ((UPLOAD_MAX + 2) // 3):
+        raise ApiError(413, "Files can be at most 20 MB.")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError(400, "The file contents could not be read.") from None
+    if len(raw) > UPLOAD_MAX:
+        raise ApiError(413, "Files can be at most 20 MB.")
+    root = uploads_dir()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    folder = Path(tempfile.mkdtemp(dir=root))
+    try:
+        path = folder / name
+        with path.open("xb") as stream:
+            stream.write(raw)
+        return {"name": name, "path": str(path.resolve()), "size": len(raw), "uploaded": True}
+    except OSError:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise ApiError(500, "The server could not save this file. Try attaching it again.") from None
+
+
 def linked_file(c: Controller, raw: str) -> Path:
     """Use the session's actual cwd (also for No project), never the server's launch directory.
 
@@ -123,14 +161,15 @@ def linked_file(c: Controller, raw: str) -> Path:
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
     workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
-    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    roots = {workdir, c.dir.resolve(), uploads_dir().resolve(),
+             Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     try:
         path = Path(raw).expanduser()
         path = (path if path.is_absolute() else workdir / path).resolve()
         if (not any(path == r or r in path.parents for r in roots)
                 and not workbench.in_related_worktree(workdir, path)):
             raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
-                           "and the session or temporary directories.")
+                           "and the session, upload or temporary directories.")
         if not path.is_file():
             raise ApiError(404, "This file no longer exists, or is not a regular file.")
         return path
@@ -1117,6 +1156,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
         hub = self.hub
+        if parts == ["api", "uploads"]:
+            return store_upload(data)
         if parts == ["api", "model-icons"]:          # the brand icons of model names, asked for in one batch
             asked = data.get("models") if isinstance(data.get("models"), list) else []
             names = [str(n)[:200] for n in asked[:1000] if n]
