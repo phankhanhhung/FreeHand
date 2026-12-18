@@ -15,6 +15,9 @@ KF="$(dirname <đường dẫn tới SKILL.md này>)/scripts/kf"
 "$KF" --help
 ```
 
+Nếu Freehand và kfoundation nằm ở hai checkout riêng và script báo `kfoundation not found`, đặt
+`KF_PROJECT` trỏ đến checkout có `src/kfoundation/cli.py` (vd. `export KF_PROJECT="$HOME/workspace/onto2"`).
+
 Nguyên tắc: câu trả lời lấy từ `kf`, không tự tính rồi khẳng định. Nếu `kf` trả `undetermined`, nói còn thiếu gì
 (nó nêu ra), đừng điền giá trị tự đoán.
 
@@ -27,6 +30,7 @@ Cờ chung đứng **trước** tên lệnh con: `--path DIR` (thêm thư mục 
 | `"$KF" check f.k` | kiểm tĩnh (cú pháp, kiểu, thứ nguyên, trạng thái…) rồi chạy thử cổng xác nhận; in `f.k: OK (module)`, hoặc `dòng:cột: E-XXX: …` + `hint:`, hoặc `refused at the confirmation gate: {…}` (vd. `inconsistent` kèm các mệnh đề mâu thuẫn); mã thoát 1 khi lỗi |
 | `"$KF" --trust ask M -s Scenario` | chạy các câu `ask` của một scenario/case |
 | `… ask M -s S -q "biểu thức"` | câu hỏi tự do trong ngữ cảnh S; `-q "why …"` để có giải thích; `-a "K"` thêm giả định |
+| `… ask … --table` | bảng kết quả, trạng thái, luật dùng và dữ kiện thiếu; không đi cùng `--json` |
 | `… ask … --lang en` / `--json` | lời giải thích tiếng Anh / kết quả đầy đủ (mỗi câu hỏi một đối tượng JSON in liền nhau, không phải JSONL) |
 | `"$KF" verify M -p Proposition` | kiểm lời khẳng định `derived from` của một proposition |
 | `"$KF" print M` / `ir M --canonical` | văn bản K chuẩn tắc / K-IR JSON |
@@ -75,7 +79,8 @@ concept Lamp is a OhmicResistor         -- kế thừa; thuộc tính không `fi
 
 law HighItem                            -- luật chặt: `states`; luật mặc định: `normally states`
   for every x: Item
-  given x.height > 4 m
+  where H = x.height                    -- bí danh bắt đầu bằng chữ hoa, khai trước tiền đề
+  given H > 4 m
   normally states x.code = 2
 law SteelHigh overrides HighItem        -- ngoại lệ ưu tiên hơn luật mặc định
   for every x: Item
@@ -92,6 +97,7 @@ scenario TwoStates
   ask r.current@b / r.current@a         -- giá trị: 1/2
   ask whether r.current@b < r.current@a -- đúng/sai
   ask why r.current@b / r.current@a     -- kèm giải thích
+  ask prerequisites of OhmsLaw         -- hỏi siêu dữ liệu về kiến thức tiên quyết
 
 case Concrete of TwoStates              -- thêm dữ kiện vào một scenario có sẵn (phải nhất quán với nó)
   given r.voltage@a = 12 V
@@ -113,20 +119,77 @@ about Length
   note "…"
 ```
 
+Ngoài `Real` và `Bool`, K có `Int` (số nguyên), `enum` (danh mục hữu hạn), và thuộc tính tham chiếu đến thực thể:
+
+```k
+module demo.hoso
+
+enum KetQua
+  value chapNhan, tuChoi
+
+concept Nguoi
+  has coThamQuyen: Bool fixed
+
+concept BienBan
+  has nguoiKy: Nguoi fixed
+  has soNgay: Int fixed
+  has ketQua: KetQua fixed
+
+scenario HoSo
+  let a: Nguoi
+  let bb: BienBan
+  given bb.nguoiKy = a
+  given bb.soNgay = 5
+  given bb.ketQua = KetQua.chapNhan
+  ask whether bb.ketQua = KetQua.chapNhan
+
+case GiaDinh of HoSo
+  assume a.coThamQuyen = true
+  ask whether a.coThamQuyen = true
+```
+
+`bb.nguoiKy` nhận một thực thể có kiểu phù hợp đã khai trong tình huống. Khai `let` trong `scenario`, không khai thêm
+trong `case`. Dùng `assume` cho tiền đề giả định; khi báo kết quả, nói rõ nếu kết luận phụ thuộc giả định chưa có chứng cứ.
+
 Quy tắc hay vấp (bộ kiểm tĩnh báo bằng mã lỗi kèm `hint:`):
 
-- Mỗi công thức có đúng **một** phép so sánh (`=`, `!=`, `<`, `<=`, `>`, `>=`); tách `0 < x < 5` thành hai dòng
+- Mỗi phép so sánh có đúng **hai vế** (`=`, `!=`, `<`, `<=`, `>`, `>=`); tách `0 < x < 5` thành hai dòng
   `given` (E-SYN). Nối điều kiện bằng `and`, `or`, `not`.
-- Hằng số cùng với đại lượng có thứ nguyên phải mang đơn vị: `6 V`, `4.2 m` (E-DIM). Số không đơn vị chỉ dành cho `Real`.
+- Hằng số so sánh với đại lượng có thứ nguyên phải mang đơn vị: `6 V`, `4.2 m` (E-DIM). Hệ số nhân có thể không có đơn vị, vd. `2 * r.resistance@a`.
 - Thuộc tính đổi theo trạng thái cần `@state`; thuộc tính `fixed` thì không (E-STATE).
 - `overrides` không được tạo vòng (E-PRIO). Hai luật `normally` trái nhau mà không có `overrides` cho kết quả
   `_by_default` theo nhiều cách giải, không phải lỗi.
-- Không có kiểu liệt kê: mã hóa bằng số `Real` và ghi chú nghĩa trong `--` hoặc `about … note`.
 - Mẫu tốt nhất để bắt chước: `"$KF" print physics.ohm`, `"$KF" print zoology.birds`; các tệp ở `tests/fixtures/`
   của kfoundation (vd. `est.q1.k`, `est.q2.k` cho luật mặc định và ngoại lệ).
 
 Quy trình: viết tệp → `check` cho tới khi `OK` → `--trust ask` → nếu `undetermined`/`inconsistent`, sửa dữ kiện hoặc
 luật (không ép kết quả) → báo lại kết quả cùng tiền đề.
+
+## Phiếu khai, nguồn và hồ sơ
+
+Khi tách luật dùng chung (`luat.k`) khỏi dữ kiện từng vụ, dùng phiếu để không phải viết tay từng dòng `given`:
+
+```bash
+"$KF" inputs luat.k
+"$KF" form luat.k -s VuViec --let "d1, d2: Don" -o phieu.txt
+# Điền các ô, giữ ? khi chưa có dữ kiện; ghi câu trích nguyên văn trong dấu nháy kép sau --.
+"$KF" quotes phieu.txt --source hop-dong-trich.txt --source chuoi-email.txt
+"$KF" fill phieu.txt -o vu-viec.k
+"$KF" --trust todo luat.k vu-viec.k -s VuViec
+```
+
+- `inputs` phân biệt đầu vào, giá trị suy ra và giá trị chỉ suy ra khi đủ điều kiện; `todo` chỉ ra còn thiếu gì cho các câu hỏi.
+- `quotes` kiểm câu trích có trong nguồn và khớp giá trị số/ngày. Với Bool, enum và tham chiếu thực thể, nó chỉ kiểm câu trích,
+  không kiểm cách diễn giải. Nó không bảo đảm đã tìm đủ thư liên quan hay đã chọn đúng thư có hiệu lực.
+- `"$KF" compare phieu-1.txt phieu-2.txt -o gop.txt` đối chiếu các phiếu điền độc lập, giữ giá trị lệch, không chọn theo đa số.
+- Khi một ô có nhiều giá trị khác nhau, `fill` đòi dòng `chon thuc_the.thuoc_tinh = gia_tri -- lý do`. Có thể đặt các dòng `chon`
+  trong `quyet.txt` rồi chạy `"$KF" fill gop.txt --decisions quyet.txt -o vu-viec.k`.
+- `"$KF" judgments gop.txt` liệt kê ô cần phán đoán; `"$KF" --trust judgments gop.txt --impact` thử giá trị khác để xem kết luận đổi ra sao.
+- `"$KF" --trust dossier phieu.txt --source hop-dong-trich.txt --source chuoi-email.txt -o HO-SO.md` lập hồ sơ gồm kết luận, điểm
+  cần duyệt, dữ kiện, nguồn và luật đã dùng. Có thể truyền `--decisions quyet.txt` khi dùng phiếu gộp.
+
+Xem `"$KF" <lệnh> --help` để biết đủ cờ. Checkout kfoundation có phần “Phiếu khai dữ kiện” trong `README.md` và ví dụ trọn bộ
+ở `ho-so/mau-kf/`. Nếu đề đánh giá giới hạn nguồn, chỉ dùng tệp đề được cấp, không đọc khóa chấm.
 
 ## Kho lưu và duyệt (khi người dùng muốn giữ tri thức lại)
 
