@@ -185,3 +185,11 @@ def test_chrome_alignment_review_and_audit(case, chrome_page):
         chrome_page.navigate(root + '/history')
         assert 'reviewer-browser' in chrome_page.eval('document.body.textContent')
         assert not chrome_page.exceptions
+
+
+def test_launcher_has_copyable_fallback_for_sandboxed_preview():
+    target = 'http://127.0.0.1:12345/example/'
+    page = wb.launcher('a<b', 'test', target)
+    assert 'a&lt;b' in page and f'>{target}</textarea>' in page
+    assert 'target="_blank"' in page and f'href="{target}"' in page
+    assert '<textarea readonly' in page and 'noopener noreferrer' in page

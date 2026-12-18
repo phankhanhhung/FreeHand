@@ -162,6 +162,20 @@ def make_server(app: Workbench, port: int = 0) -> ThreadingHTTPServer:
     return ThreadingHTTPServer(('127.0.0.1', port), Handler)
 
 
+def launcher(name: str, namespace: str, address: str) -> str:
+    # The chat preview is sandboxed, and the review UI must not be embedded in any frame.
+    target = views.h(address)
+    return ('<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+            '<title>Knowledge Workbench</title><h1>Knowledge Workbench</h1>'
+            f'<p>{views.h(name)} · {views.h(namespace)}</p>'
+            '<p>Trong khung xem trước Freehand: sao chép toàn bộ địa chỉ bên dưới và dán vào thanh địa chỉ '
+            'của một tab trình duyệt mới. Không chia sẻ địa chỉ riêng này.</p>'
+            f'<textarea readonly rows="3" cols="46" aria-label="Địa chỉ Workbench">{target}</textarea>'
+            f'<p><a rel="noopener noreferrer" target="_blank" href="{target}">Mở Workbench ở tab mới</a></p>'
+            '<p>Nếu trình duyệt báo không kết nối được, hãy kiểm tra tiến trình Workbench và dùng tệp mở '
+            'của lần khởi động mới nhất.</p></html>')
+
+
 def run(args: argparse.Namespace) -> int:
     try:
         app = Workbench(args.db, args.namespace, args.review_as, args.impact_report)
@@ -173,9 +187,7 @@ def run(args: argparse.Namespace) -> int:
                 # A local launcher keeps the private URL out of service logs and chat transcripts.
                 with os.fdopen(os.open(args.launch_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w',
                                encoding='utf-8') as f:
-                    f.write('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
-                            f'<title>Knowledge Workbench</title><h1>Knowledge Workbench</h1><p>{views.h(app.name)}'
-                            f' · {views.h(app.namespace)}</p><a rel="noreferrer" href="{address}">Mở Workbench</a>')
+                    f.write(launcher(app.name, app.namespace, address))
                 print(f'Open local launcher: {args.launch_file}', flush=True)
             else:
                 print(address, flush=True)
