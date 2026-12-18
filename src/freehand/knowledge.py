@@ -139,6 +139,10 @@ def binding(db: sqlite3.Connection, link: dict, symbols: dict) -> tuple:
     return row
 
 
+def link_digest(links: list[tuple]) -> str:
+    return hashlib.sha256(json.dumps(sorted(map(json.dumps, links))).encode()).hexdigest()
+
+
 def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
     check_keys(spec, 'id path sha256 symbols links replaces')
     doc = text(spec.get('id'), 'document ID', r'[\w.-]+')
@@ -160,7 +164,7 @@ def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
             if artifacts.normalized(link[6]) not in folded:
                 raise ValueError(f'{doc}: quote not found on physical page {page}')
     # Require the previous revision on replacement so concurrent edits cannot overwrite one another.
-    signature = hashlib.sha256(json.dumps(sorted(map(json.dumps, links))).encode()).hexdigest()
+    signature = link_digest(links)
     old = db.execute('SELECT * FROM documents WHERE doc=? ORDER BY revision DESC LIMIT 1', (doc,)).fetchone()
     rev = old['revision'] if old else 0
     same = bool(old and (old['sha256'], old['signature'], old['path']) == (digest, signature, str(path)))
@@ -172,6 +176,14 @@ def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
         db.executemany('INSERT INTO main.links VALUES (scope(),?,?,?,?,?,?,?,?,?)',
                        [(doc, rev, *link[:7]) for link in links])
         alignment.save_signatures(db, doc, rev, [(r[2], r[0], r[6], r[7]) for r in links if len(r) == 8])
+        attached = [(r[5], doc, rev, r[2], r[0], r[6]) for r in links if len(r) == 8 and r[5]]
+        if attached:
+            # Keep the exact owner of a definition when other laws cite the same page and wording.
+            db.execute('CREATE TABLE IF NOT EXISTS signature_declarations('
+                       'signature INTEGER PRIMARY KEY REFERENCES concept_signatures, declaration TEXT NOT NULL)')
+            db.executemany('INSERT INTO signature_declarations SELECT id,? FROM concept_signatures '
+                           'WHERE namespace=scope() AND doc=? AND revision=? AND concept=? AND page=? AND quote=?',
+                           attached)
     return dict(doc=doc, revision=rev, sha256=digest, links=len(links), unchanged=same)
 
 

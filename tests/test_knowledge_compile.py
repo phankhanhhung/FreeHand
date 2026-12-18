@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 
@@ -205,3 +206,86 @@ def test_project_citations_onto_lines_only_if_unambiguous():
     assert compiler.locate(blocks, links) == {'3:2': [links[1]], '3:3': [links[1]]}
     with pytest.raises(ValueError, match='physical page 3'):
         compiler.locate(blocks, [dict(page=3, quote='absent')])
+
+
+@pytest.mark.parametrize('attachment', [None, 'screen/Upper', 'screen/Lower'])
+@pytest.mark.parametrize('legacy', [False, True])
+def test_roundtrip_single_signature_sharing_citation_with_multiple_laws(tmp_path, build, reg, attachment, legacy):
+    (tmp_path / 'record.txt').write_text('Panel: Count = 40', encoding='utf-8')
+    base = dict(concept='@count', page=1, quote='Panel: Count = 40')
+    links = [dict(base, declaration=law) for law in ('screen/Lower', 'screen/Upper')]
+    if not attachment:
+        links.append(base)
+    for link in links:
+        if link.get('declaration') == attachment:
+            link['signature'] = {'measure': 'panelSize'}
+    doc = dict(id='record', path='record.txt', links=links)
+    reg('apply', write(tmp_path / 'manifest.json', dict(module='screen', **TERMS, documents=[doc])))
+    if legacy:
+        # Earlier v2 snapshots retained only (concept, page, quote) and the document fingerprint.
+        with sqlite3.connect(tmp_path / 'db') as db:
+            db.execute('DROP TABLE IF EXISTS signature_declarations')
+    original = (tmp_path / 'db').read_bytes()
+    build('roundtrip')
+    manifest = tmp_path / 'roundtrip/manifest.json'
+    exported = read(manifest)['documents'][0]['links']
+    assert exported == links
+    assert reg('apply', manifest, '--dry-run')['documents'][0]['unchanged']
+    assert (tmp_path / 'db').read_bytes() == original
+
+
+def test_draft_declaration_does_not_erase_cited_observation(tmp_path, build, reg, runner):
+    (tmp_path / 'record.txt').write_text('Panel: Count = 40', encoding='utf-8')
+    link = dict(page=1, concept='@count', entity='@a', quote='Count = 40', value='40', declaration='draft/Review/g1')
+    doc = dict(id='record', path='record.txt', links=[link])
+    reg('apply', write(tmp_path / 'manifest.json', dict(module='screen', **TERMS, documents=[doc])))
+    r = build('copied')
+    assert r['reused_links'] == 1
+    assert read(tmp_path / 'copied/manifest.json')['documents'][0]['links'] == [link]
+
+
+def test_ambiguous_legacy_definition_with_invalid_fingerprint_stops_instead_of_guessing(tmp_path, reg, build):
+    base = dict(concept='@count', page=1, quote='Panel: Count = 40')
+    doc = dict(id='record', path='record.txt', links=[dict(base, declaration='screen/Low'),
+               dict(base, declaration='screen/High', signature={'measure': 'observed'})])
+    reg('apply', write(tmp_path / 'input.json', dict(module='screen', **TERMS, documents=[doc])))
+    with sqlite3.connect(tmp_path / 'db') as db:
+        db.execute('DROP TABLE IF EXISTS signature_declarations')
+        db.execute("UPDATE documents SET signature='not the recorded fingerprint'")
+    build('unreliable', error='Ambiguous legacy signature')
+    assert not (tmp_path / 'unreliable').exists()
+
+
+@pytest.mark.parametrize('text', ['||Panel|Count|40|', '|Panel|Count|40||', 'Panel\tCount\t40\t',
+                                  '\tPanel\tCount\t40', '|Panel|Count|40|\t', 'Panel\t\tCount\t40'])
+def test_extra_empty_columns_never_become_three_field_facts(text):
+    assert compiler.automatic({'text': text}) is None
+
+
+@pytest.mark.parametrize('text', ['|Panel|Count|40|', 'Panel | Count | 40', ' Panel\tCount\t40 '])
+def test_three_nonempty_columns_still_parse(text):
+    assert compiler.automatic({'text': text}) == {'facts': [dict(entity='Panel', concept='Count', value='40')]}
+
+
+@pytest.mark.parametrize('quote,value', [('số dư −7', '7'), ('số dư -7', '7'), ('ngày 2026-01-01', '2026'),
+                                         ('7,50 kg', '7'), ('mã A7', '7')])
+def test_literal_cannot_be_part_of_a_larger_numeric_or_word_token(quote, value):
+    with pytest.raises(ValueError, match='literal'):
+        compiler.require_literal(quote, value)
+
+
+def test_previous_parse_does_not_override_new_parser_rules(tmp_path, reg, build, runner):
+    (tmp_path / 'record.txt').write_text('||Panel|Count|40|', encoding='utf-8')
+    reg('apply', write(tmp_path / 'terms.json', dict(module='screen', **TERMS)))
+    build('old')
+    folder = tmp_path / 'old'
+    report = read(folder / 'report.json')
+    report.pop('parser_version', None)
+    write(folder / 'report.json', report)
+    # Simulate an older parser that dropped the first empty column.
+    row, = rows(folder)
+    row['interpretation'] = {'facts': [dict(entity='Panel', concept='Count', value='40')]}
+    write(folder / 'blocks.jsonl', row)
+    result = build('new', '--previous', folder)
+    assert result['coverage'] == {'pending': 1} and result['fact_sources'] == 0
+    assert not result['delta'].get('reused_parse') and not runner

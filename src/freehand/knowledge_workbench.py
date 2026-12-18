@@ -8,10 +8,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import platform
 import secrets
 import sqlite3
 import sys
 import threading
+from time import sleep
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from freehand import knowledge, knowledge_aliases, knowledge_alignment, knowledge_store
@@ -172,7 +174,7 @@ def launcher(name: str, namespace: str, address: str) -> str:
             'của một tab trình duyệt mới. Không chia sẻ địa chỉ riêng này.</p>'
             f'<textarea readonly rows="3" cols="46" aria-label="Địa chỉ Workbench">{target}</textarea>'
             f'<p><a rel="noopener noreferrer" target="_blank" href="{target}">Mở Workbench ở tab mới</a></p>'
-            '<p>Nếu trình duyệt báo không kết nối được, hãy kiểm tra tiến trình Workbench và dùng tệp mở '
+            '<p>Nếu chưa kết nối được, thử lại sau vài giây. Kiểm tra tiến trình Workbench và dùng tệp mở '
             'của lần khởi động mới nhất.</p></html>')
 
 
@@ -182,6 +184,10 @@ def run(args: argparse.Namespace) -> int:
         if not 0 <= args.port <= 65535:
             raise ValueError('Invalid local port')
         with make_server(app, args.port) as httpd:
+            # WSL2 forwards a newly bound loopback port asynchronously. Give the Windows listener a
+            # head start before publishing either launcher, without invoking any Windows executable.
+            if 'wsl2' in platform.release().lower():
+                sleep(1.5)
             address = f'http://127.0.0.1:{httpd.server_port}/{app.entry}/'
             if args.launch_file:
                 # A local launcher keeps the private URL out of service logs and chat transcripts.

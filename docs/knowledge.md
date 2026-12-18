@@ -334,7 +334,8 @@ with its source context or bind the citation to its final reviewed declaration b
   before output. Set `KF_PROJECT` or `--kf` to a trusted local kf installation if needed.
 - `--previous candidate` compares a trusted earlier build of the same document ID/namespace/module **by line
   position**, not semantic similarity. Reused parser output is resolved and checked again. A prior annotated
-  interpretation is not proof for the next version: supply a plan pinned to the new bytes. Changed source bytes
+  interpretation is not proof for the next version: supply a plan pinned to the new bytes. Older parser versions
+  are rescanned instead of reusing an interpretation accepted by a different grammar. Changed source bytes
   never inherit old document links; old links are exported separately in `prior-links.json`. Accepted aliases
   supported only by the superseded version of this document do not participate in the preview.
 - Input module code is an explicit dependency: `compile` does **not** update or invalidate external `.k` files when
@@ -395,7 +396,10 @@ invalidation service, a watcher, or evidence that unmodeled prose has no consequ
 freehand knowledge --db project.sqlite --namespace case02 workbench --launch-file open-local.html
 ```
 
-Open the new, private HTML launcher and follow **Mở Workbench**. The command runs in the foreground until Ctrl+C.
+Open the new, private HTML launcher and follow **Mở Workbench**. In a sandboxed chat preview, copy the address
+into a separate browser tab. On WSL2 the launcher waits 1.5 seconds for Windows localhost forwarding after binding
+the port. This is a grace period, not a reachability guarantee. If the first connection fails, retry using the
+latest launcher while the server is still running. The command runs in the foreground until Ctrl+C.
 Without `--launch-file` it prints the private loopback URL; do not log or share it. A new process uses a new
 random URL. `--port N` chooses a local port, **not** a public listener. Only trust private launcher files you
 created. A launcher is a bearer capability, not a user account. Any holder with access to the listener has the

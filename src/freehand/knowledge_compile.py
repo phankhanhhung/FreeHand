@@ -5,6 +5,7 @@ import argparse
 from collections import Counter, defaultdict
 import contextlib
 import hashlib
+import itertools
 import json
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ from typing import Any
 from freehand import artifacts, knowledge as registry, knowledge_alignment, knowledge_store
 
 FORMAT = 1
+PARSER_VERSION = 2
 LITERAL = r'(?:true|false|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?)'
 IF = re.compile(r'(?:if|nếu)\s+(.+?)\s+(?:then|thì)\s+(.+?)\.?', re.IGNORECASE)
 COMPARE = re.compile(r'([^<>=!≤≥]+?)\s*(>=|<=|!=|=|<|>|≤|≥)\s*([^<>=!≤≥]+)')
@@ -50,14 +52,10 @@ def blocks(page: int, body: str) -> list[dict]:
 
 
 def old_links(db: sqlite3.Connection, doc: str, rev: int) -> list[dict]:
-    # Preserve signature-only links as well as facts and rules. Symbols are local to the old manifest.
-    sigs = {}
-    if knowledge_alignment.installed(db):
-        sql = ('SELECT page,concept,quote,body FROM concept_signatures '
-               'WHERE namespace=scope() AND doc=? AND revision=?')
-        sigs = {(p, c, q): json.loads(body) for p, c, q, body in db.execute(sql, (doc, rev))}
+    rows = db.execute('SELECT * FROM links WHERE doc=? AND revision=? ORDER BY rowid', (doc, rev)).fetchall()
     links = []
-    for row in db.execute('SELECT * FROM links WHERE doc=? AND revision=? ORDER BY rowid', (doc, rev)):
+    candidates = defaultdict(list)
+    for i, row in enumerate(rows):
         link = {k: row[k] for k in ('page', 'quote', 'declaration', 'value') if row[k] is not None}
         link['concept'] = '@' + row['concept']
         if row['entity']:
@@ -65,11 +63,47 @@ def old_links(db: sqlite3.Connection, doc: str, rev: int) -> list[dict]:
             if row['symbol']:
                 link['symbol'] = row['symbol']
         else:
-            sig = sigs.get((row['page'], row['concept'], row['quote']))
-            if sig:
-                link['signature'] = sig
+            candidates[row['page'], row['concept'], row['quote']].append(i)
         links.append(link)
+    if not knowledge_alignment.installed(db):
+        return links
+    attached = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='signature_declarations'").fetchone():
+        attached = dict(db.execute('SELECT id,declaration FROM concept_signatures JOIN signature_declarations '
+                                   'ON signature=id WHERE namespace=scope() AND doc=? AND revision=?', (doc, rev)))
+    sql = ('SELECT id,page,concept,quote,body FROM concept_signatures '
+           'WHERE namespace=scope() AND doc=? AND revision=?')
+    ambiguous = []
+    for key, page, concept, quote, body in db.execute(sql, (doc, rev)):
+        indices = candidates[page, concept, quote]
+        # A concept-only link without a declaration necessarily owns the signature. Older v2 registries
+        # did not record the owner when all links at a citation included declarations.
+        owners = [i for i in indices if rows[i]['declaration'] == attached.get(key)]
+        if not indices or (key in attached and not owners):
+            raise ValueError('Missing source link for a registered signature')
+        if owners or len(indices) == 1:
+            links[(owners or indices)[0]]['signature'] = json.loads(body)
+        else:
+            ambiguous.append([(i, body) for i in indices])
+    if ambiguous:
+        recover_attachments(db, doc, rev, rows, links, ambiguous)
     return links
+
+
+def recover_attachments(db, doc, rev, rows, links, ambiguous):
+    # Fingerprint only a bounded number of legacy assignments. Never guess or rewrite history on a read.
+    expected, = db.execute('SELECT signature FROM documents WHERE doc=? AND revision=?', (doc, rev)).fetchone()
+    fields = ('page', 'entity', 'concept', 'symbol', 'value', 'declaration', 'quote')
+    base = [tuple(row[k] for k in fields) for row in rows]
+    known = {i: knowledge_alignment.encode(r['signature']) for i, r in enumerate(links) if 'signature' in r}
+    for option in itertools.islice(itertools.product(*ambiguous), min(256, max(1, 100000 // len(rows)))):
+        sigs = {**known, **dict(option)}
+        bound = [(*r, sigs[i]) if i in sigs else r for i, r in enumerate(base)]
+        if registry.link_digest(bound) == expected:
+            for i, body in option:
+                links[i]['signature'] = json.loads(body)
+            return
+    raise ValueError('Ambiguous legacy signature attachment: review the original manifest before recompiling')
 
 
 def locate(rows: list[dict], links: list[dict]) -> dict[str, list[dict]]:
@@ -110,14 +144,17 @@ def clause(s: str) -> list[str]:
 
 def automatic(row: dict) -> dict | None:
     """Accept whole records only; never propagate the preceding row's subject into unstructured prose."""
-    s = row['text'].strip()
+    s = row['text'].strip(' ')
     if not s or len(s) > 1024:
         return None
     if m := IF.fullmatch(s):
         return {'laws': [{'when': [clause(m[1])], 'then': clause(m[2])}]}
     if '|' in s or '\t' in s:
-        fields = s.strip('|').split('|' if '|' in s else '\t')
-        if len(fields) != 3:
+        # A single pipe may frame a Markdown row. Other empty cells, including TSV edges, count as columns.
+        if '|' in s and '\t' in s:
+            return None
+        fields = s.removeprefix('|').removesuffix('|').split('|') if '|' in s else s.split('\t')
+        if len(fields) != 3 or not all(v.strip() for v in fields):
             return None
         entity, concept, value = (v.strip() for v in fields)
     elif m := re.fullmatch(r'([^:=]+):\s*([^:=]+?)\s*=\s*([^:=]+)', s):
@@ -130,7 +167,7 @@ def automatic(row: dict) -> dict | None:
 
 
 def require_literal(quote: str, value: str) -> None:
-    if not re.search(r'(?<![\w.,+\-])' + re.escape(value) + r'(?!\w|[.,]\d)', quote):
+    if not re.search(r'(?<![\w.,+−\-])' + re.escape(value) + r'(?!\w|[.,−\-]\d)', quote):
         raise ValueError(f'Quote does not contain literal {value}')
 
 
@@ -298,6 +335,8 @@ def previous(path: Path | None, identity: dict) -> dict:
             if (not isinstance(r, dict) or not isinstance(r.get('id'), str) or r['id'] in rows
                     or not isinstance(r.get('text'), str) or sha(r['text']) != r.get('hash')):
                 raise ValueError('Invalid previous block record')
+            if report.get('parser_version') != PARSER_VERSION and r.get('origin') == 'parser':
+                r.pop('interpretation', None)
             rows[r['id']] = r
     return rows
 
@@ -332,7 +371,8 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
             db.execute("UPDATE main.proposals SET status='pending' WHERE namespace=scope() AND doc=? "
                        "AND revision=? AND status='accepted'", (doc, current['revision']))
         # A trace link is not the body of a draft law. Rebuild these from this source or a pinned plan.
-        links = [r for r in registered if not r.get('declaration', '').startswith('draft/')] if same else []
+        links = [r for r in registered if 'value' in r or 'signature' in r
+                 or not r.get('declaration', '').startswith('draft/')] if same else []
         reused = len(links)
         by_page = defaultdict(list)
         for link in links:
@@ -417,7 +457,8 @@ def compile_into(db: sqlite3.Connection, args: argparse.Namespace, output: Path)
             from freehand import knowledge_impact
             knowledge_impact.freeze_modules(output, module, args.module_path)
         checked = check(args, module, output, form, rules, index, {r['page'] for r in links if 'value' in r})
-        result = dict(identity, format=FORMAT, pages=total_pages, blank_pages=blank, blocks=sum(counts.values()),
+        result = dict(identity, format=FORMAT, parser_version=PARSER_VERSION, pages=total_pages,
+                      blank_pages=blank, blocks=sum(counts.values()),
                       coverage=dict(counts), kinds=dict(kinds), delta=dict(delta), laws=len(rules),
                       fact_sources=sum('value' in r for r in links), reused_links=reused,
                       prior_revision=current['revision'] if current else None, changed=bool(current and not same),

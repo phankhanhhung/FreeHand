@@ -1,4 +1,5 @@
 """Registry workbench integration. Decisions only in disposable offline fixtures."""
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import http.client
@@ -193,3 +194,48 @@ def test_launcher_has_copyable_fallback_for_sandboxed_preview():
     assert 'a&lt;b' in page and f'>{target}</textarea>' in page
     assert 'target="_blank"' in page and f'href="{target}"' in page
     assert '<textarea readonly' in page and 'noopener noreferrer' in page
+
+
+@pytest.mark.parametrize('kind,operation', [('alias', 'review'), ('alignment', 'review-alignment')])
+def test_two_reviewers_race_for_one_version(case, kind, operation):
+    path, reg = case
+    alice, bob = (wb.Workbench(path, 'case', name) for name in ('alice', 'bob'))
+    barrier = threading.Barrier(2)
+
+    def submit(app, port, decision):
+        barrier.wait(timeout=10)
+        return request(port, '/review', form(app, kind=kind, action=decision))[0]
+
+    with serve(alice) as first, serve(bob) as second, ThreadPoolExecutor(max_workers=2) as workers:
+        a = workers.submit(submit, alice, first, 'accept')
+        b = workers.submit(submit, bob, second, 'reject')
+        assert sorted([a.result(), b.result()]) == [303, 409]
+    changes = [r for r in reg('history')['results'] if r['operation'] == operation]
+    assert len(changes) == 1
+    winner, = changes
+    assert winner['actor'] == ('alice' if a.result() == 303 else 'bob')
+    assert winner['details']['status'] == ('accepted' if winner['actor'] == 'alice' else 'rejected')
+    assert winner['details']['version'] == 2
+
+
+@pytest.mark.parametrize('release,delay', [('6.6.87.2-microsoft-standard-WSL2', [1.5]), ('6.6.87-generic', [])])
+def test_launcher_publication_waits_only_for_wsl_forwarding(case, tmp_path, monkeypatch, release, delay):
+    path, _ = case
+    launch = tmp_path / 'open.html'
+    order = []
+
+    def wait(seconds):
+        assert not launch.exists()
+        order.append(seconds)
+
+    def serve_forever(server):
+        assert launch.exists() and launch.stat().st_mode & 0o077 == 0
+        assert f'127.0.0.1:{server.server_port}/' in launch.read_text(encoding='utf-8')
+        order.append('serve')
+
+    monkeypatch.setattr(wb.platform, 'release', lambda: release)
+    monkeypatch.setattr(wb, 'sleep', wait)
+    monkeypatch.setattr(wb.ThreadingHTTPServer, 'serve_forever', serve_forever)
+    assert cli.main(['knowledge', '--db', str(path), '--namespace', 'case', 'workbench', '--launch-file',
+                     str(launch)]) == 0
+    assert order == [*delay, 'serve']
