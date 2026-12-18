@@ -107,6 +107,7 @@ view.next = recall("next", null);                     // the model and effort pi
 // (STALE), anything else not-ok raises the server's message. The group fetches share this so they cannot show
 // "The request failed." where api() would say the page is stale. Not named "answer": tests assign that global.
 const readResponse = async (response) => {
+  if (response.status === 401 && document.documentElement.dataset.remote) location.replace("/");
   const data = await response.json().catch(() => ({ error: `The server answered ${response.status}.` }));
   if (response.status === 401 || response.status === 403) throw Object.assign(new Error(STALE), { code: "stale" });
   if (!response.ok) {
@@ -184,6 +185,7 @@ const fetchBlob = async (path) => {
     throw Object.assign(new Error(GONE), { code: "gone" });
   }
   if (!response.ok) {
+    if (response.status === 401 && document.documentElement.dataset.remote) location.replace("/");
     const data = await response.json().catch(() => ({}));
     throw Object.assign(new Error(data.error || `The server answered ${response.status}.`), data,
                           { httpStatus: response.status });

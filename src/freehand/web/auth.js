@@ -5,6 +5,7 @@
 (() => {
   "use strict";
   const KEY = "freehandAuthToken";
+  const remote = document.documentElement.dataset.remote === "1";
   const params = new URLSearchParams(location.search);
   const given = params.get("token");
   const stored = () => {
@@ -17,7 +18,7 @@
     const query = params.toString();
     history.replaceState(null, "", location.pathname + (query ? `?${query}` : "") + location.hash);
   }
-  const token = given || stored();
+  const token = remote ? "remote" : given || stored();
   window.freehandAuthHeaders = () => ({ Authorization: `Bearer ${token}` });
   // state.js needs the saved UI state before app.js reads it. One blocking local ticket request keeps that order
   // and avoids putting the session token in the script URL.

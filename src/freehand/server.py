@@ -1103,6 +1103,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise ApiError(404, "Not found.")
 
+    def stream_active(self) -> bool:
+        return True
+
     def events(self, c: Controller, after: int | None = None) -> None:
         """Server-sent events: the session's state first, then any missed buffered events (Last-Event-ID), then live."""
         inbox: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -1129,6 +1132,8 @@ class Handler(BaseHTTPRequestHandler):
                         event = inbox.get(timeout=PING_S)
                     except queue.Empty:
                         event = None
+                if not self.stream_active():
+                    return
                 if event:
                     eid = f"id: {event['seq']}\n" if "seq" in event else ""
                     data = f"{eid}data: {json.dumps(event, ensure_ascii=False)}\n\n"
