@@ -257,3 +257,29 @@ def test_context_sensitive_definitions_are_only_proposals(reg, tmp_path, body, e
         if '\n' in body:
             assert 'Công ty CP Vạn Thủy' in evidence['excerpt'] and evidence['start'] == 0
             assert evidence['block_hash'] == hashlib.sha256(body.encode()).hexdigest()
+
+
+@pytest.mark.parametrize('body,expected', [
+    ('Công ty CP Vạn Thủy được gọi tắt là VTC trong văn bản này.', 'VTC'),
+    ('Công ty CP Vạn Thủy được gọi là “Nhà cung cấp” trong hợp đồng này.', 'Nhà cung cấp'),
+    ('Trong hợp đồng này, “Bên mua” là Công ty CP Vạn Thủy.', 'Bên mua'),
+    ('Đơn vị mua hàng (Bên mua): Công ty CP Vạn Thủy.', 'Bên mua'),
+    ('Nhà sản xuất (Bên bán) — Công ty CP Vạn Thủy.', 'Bên bán'),
+    ('Không gọi Công ty CP Vạn Thủy (VT) trong thông báo.', None),
+    ('Công ty CP Vạn Thủy (XYZ) được đánh giá, trong ngoặc là mã hệ thống.', None),
+    ('Công ty CP Vạn Thủy (HĐ) — số hợp đồng 156.', None),
+    ('Trong hợp đồng này, “Bên mua” là Công ty CP Vạn Thủy và đối tác.', None),
+    ('Công ty CP Vạn Thủy không được gọi tắt là VT trong hợp đồng này.', None),
+    ('Công ty CP Vạn Thủy được gọi tắt là VTC hoặc TVC.', None),
+    ('Công ty CP Vạn Thủy được gọi là bên làm việc nhanh.', None),
+    ('Trong hợp đồng này, “Bên bán” không phải là Công ty CP Vạn Thủy.', None),
+    ('Chi nhánh của Công ty CP Vạn Thủy được gọi tắt là CN trong hợp đồng này.', None),
+    ('Trong văn bản này, “Bên mua” là Công ty CP Vạn Thủy (dự thảo).', None),
+    ('Công ty CP Vạn Thủy (gọi tắt là XYZ) phụ trách hệ thống.', 'XYZ'),
+])
+def test_alias_cues_require_a_complete_declaration(reg, tmp_path, body, expected):
+    reg('apply', manifest(tmp_path, body=body))
+    reg('discover', '--doc', 'contract')
+    results = reg('proposals')['results']
+    assert [row['alias'] for row in results] == ([expected] if expected else [])
+    assert all(row['status'] == 'pending' for row in results)

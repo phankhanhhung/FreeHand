@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 import re
 
+from freehand import document_review as review
 from freehand.artifacts import normalized
 from freehand.document_semantics import SIDE_OF_ROAD
 
@@ -34,6 +35,7 @@ class Authority:
         self.conditions = defaultdict(list)
         self.rules = defaultdict(list)
         self.revisions = []
+        self.revocations = defaultdict(list)
         self.channels = []
         for block in rules['blocks']:
             # Quoted, reported or emailed appointments need separate review, not direct authority credit.
@@ -44,6 +46,9 @@ class Authority:
                     self.revisions.append(c['id'])
                 if block['warnings']:
                     continue
+                if c['kind'] == 'revocation' and (notice := review.revoked(block['text'])):
+                    who, scope, day = notice
+                    self.revocations[who, scope].append((c['id'], day))
                 if c.get('relation') == 'represents':
                     self.holders[normalized(c['target'])].append(c)
                 if c['kind'] == 'authority_rule':
@@ -89,8 +94,14 @@ class Authority:
         for grant in self.grants.get(name, []):
             timing = period(sender.get('sent'), grant['effective'])
             scope_match = act in grant['actions']
+            notices = []
+            if scope_match:
+                for key, day in self.revocations.get((name, act), []):
+                    relative = review.revocation_time(day, grant['effective']['start'], sender.get('sent'))
+                    notices.append(dict(evidence=key, timing=relative))
+                    flags.append('revocation_' + relative)
             grants.append(dict(evidence=grant['id'], actions=grant['actions'], scope_match=scope_match,
-                               effective=grant['effective'], timing=timing))
+                               effective=grant['effective'], timing=timing, revocations=notices))
             if not scope_match:
                 flags.append('scope_mismatch')
             elif timing != 'inside_dates':
@@ -155,6 +166,7 @@ def audit(ir: dict, rules: dict, selected: dict | None = None) -> dict:
         for c in block.get('candidates', []):
             if 'message' in c and c['kind'] == 'proposal':
                 requests[c['message']].append((block, c))
+    headers = review.Headers(messages.values())
     approvals, corrections = [], []
     for block in ir['blocks'] if selected is None else [selected]:
         for c in block.get('candidates', []):
@@ -197,6 +209,9 @@ def audit(ir: dict, rules: dict, selected: dict | None = None) -> dict:
                                   quote=c.get('quote', block['text']), reply_hint=reply, possible_proposals=related,
                                   checks=[authority.compare(a, sender) for a in c['actions']],
                                   missing=gaps_to_check, validity='undetermined'))
+            for request in related:
+                if any(x['action'] == 'unit_price' for x in request['checks']):
+                    request['price_review'] = review.price_review(request, approvals[-1], messages, headers)
     result = dict(format='freehand.document-audit/1', published=False, evidence=source(ir), rules=source(rules),
                   corrections=corrections, evidence_gaps=gaps(ir), rule_gaps=gaps(rules), approvals=approvals)
     if selected:

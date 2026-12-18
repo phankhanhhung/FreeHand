@@ -21,15 +21,20 @@ PARENS = re.compile(r'\(([^()\r\n]{2,100})\)')
 SHORT = re.compile(r'[A-ZĐÀ-Ỹ][\w.\-]{1,16}')
 MARKER = re.compile(r'(?i)^(?:sau đây (?:được )?gọi (?:tắt )?là|gọi tắt là|viết tắt(?: là)?|'
                     r'gọi là|còn gọi là|tên cũ|aka|also known as|formerly|abbreviated as)\s*:?\s+')
-PARTY_ROLE = re.compile(r'(?:bên [a-z0-9]|nhà thầu|chủ đầu tư|bên giao thầu|bên nhận thầu|ban)', re.IGNORECASE)
+PARTY_ROLE = re.compile(r'(?:bên (?:[a-z0-9]|mua|bán|giao thầu|nhận thầu)|nhà thầu|chủ đầu tư|ban)', re.I)
 PARTY_END = re.compile(r'[.;]\s+|,\s+(?=theo hợp đồng\b|do [^,;.]{1,70} thuê\b)', re.IGNORECASE)
 EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w{2,}(?!\w)')
 TOKEN = re.compile(r'\w+')
 # A correction or denial is not a positive alias. Do not infer even spelling variants on that line.
 WITHHELD = re.compile(r'\b(?:đính chính|ghi sai|sai sót|thu hồi|rút lại|hủy bỏ|huỷ bỏ|không (?:nên|phải|còn|được)|'
-                      r'chưa phải|nhầm lẫn|ví dụ|dự thảo|not (?:called|known)|revoked)\b', re.I)
+                      r'không (?:gọi|dùng|sử dụng|viết tắt)|trong ngoặc (?:là|chỉ) mã|chưa phải|nhầm lẫn|'
+                      r'ví dụ|dự thảo|not (?:called|known)|revoked)\b', re.I)
 RESERVED = {'USD', 'VND', 'VNĐ', 'EUR', 'JPY', 'GBP', 'CNY', 'ISO', 'IEC', 'TCVN', 'QCVN', 'VAT', 'GTGT'}
 TERM = re.compile(r'\bthuật ngữ\s+[“"]([^”"]{2,100})[”"]\s+(?:được )?dùng để chỉ\s+([^;]{2,200})$', re.I)
+NAMED = re.compile(r'^([^:;()]{2,200}?) được gọi (?:tắt )?là (?:[“"]([^”"]{2,80})[”"]|([\w.-]{2,16}?))'
+                   r'(?: trong (?:văn bản|hợp đồng) này)?\.?$', re.I)
+INVERTED = re.compile(r'^Trong (?:hợp đồng|văn bản) này,\s*[“"]([^”"]{2,80})[”"] là ([^;()]{2,200})$', re.I)
+CODE_CONTEXT = re.compile(r'^(?:[—–-]\s*)?(?:số hợp đồng|mã (?:hệ thống|hợp đồng|hồ sơ|vật tư))\b', re.I)
 LAYOUT = re.compile(r'\([^()]{2,100}\)\s*[:–—-]$')
 
 
@@ -48,6 +53,12 @@ def endings(s: str):
 def explicit(line: str):
     if WITHHELD.search(line):
         return
+    if reverse := INVERTED.fullmatch(line):
+        yield artifacts.normalized(reverse[2].strip(' .')), reverse[1].strip(), 'definition'
+    # Match the whole legal name; a branch of a known company is not the company itself.
+    if named := NAMED.fullmatch(line):
+        if named[2] or (named[3].isupper() and SHORT.fullmatch(named[3])):
+            yield artifacts.normalized(named[1]), (named[2] or named[3]).strip(), 'definition'
     if term := TERM.search(line):
         yield artifacts.normalized(term[2].strip(' .')), term[1].strip(), 'definition'
     left, _, tail = line.rpartition(',')
@@ -63,6 +74,8 @@ def explicit(line: str):
         alias = MARKER.sub('', raw).strip(' \t“”"\'')
         left = line[max(0, match.start() - 240):match.start()]
         right = line[match.end():match.end() + 256].lstrip()
+        if raw == alias and CODE_CONTEXT.match(right):
+            continue
         # Mixed-case roles are meaningful at an explicit party boundary, not in arbitrary parentheses.
         boundary = right.startswith((':', '–', '—', '- '))
         party_role = PARTY_ROLE.fullmatch(alias) and (boundary or ':' in left)

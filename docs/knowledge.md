@@ -532,3 +532,55 @@ supported source statement. No raw K is taken from the document. In `--ir` mode,
 pending even when a previous parse or registry link exists. Do not use the partial manifest as a registry
 replacement. Revisit the selections if the extractor or source changes, rather than just repinning a hash.
 `--freeze`, `quotes`, `fill` and `check` work as for other drafts. No proposal is published or trusted by the CLI.
+
+### Context, diagnostics and price-pair screening (8.2–8.4, 8.6–8.7)
+
+For a **single** verified input, omit the entire `--rules` group:
+
+```bash
+freehand document audit contract.txt --doc contract --namespace project --ir contract.json --out issues.json
+```
+
+This is a local lint, not a proof of completeness. `findings` contains source block IDs, including witnesses for
+missing or ambiguous references, unresolved deadline anchors/calendars and incomplete date windows. Within one
+structural parent it follows single-target definitions (`A nghĩa là B.`), and checks supported one-comparison
+`If Count < 50 then Pass = false.` / `Nếu ... thì ...` rules at their exact decimal boundaries. A `threshold_gap`
+means neither strict side covers equality in that group; `threshold_conflict` reports opposing Boolean assignments
+at a tested boundary. A group over 256 rules is flagged instead of exhaustively compared. Mail, quoted text,
+unsupported wording, combinations of conditions, exceptions and general logical reachability are out of scope.
+`--line` filters findings **after** checking context. A two-document audit includes policy `rule_findings`.
+
+For an email and a policy, `audit` can now compare a possible unit-price proposal with a reply. The
+`possible_proposals[].price_review` entry keeps quantities, prices (VND/recognized unit), units, segments, role
+and address checks, order, issues and missing observations apart. The names and addresses are compared within
+this collection, not resolved as global identities. The same address with two display names or vice versa
+triggers review. Authorization and revocation cues are separate: a direct dated notice of the form
+`Thu hồi ủy quyền duyệt đơn giá của ông Lê Nam từ ngày 12/04/2025.` is compared only with grants matching
+that person and scope. Same-day, invalid or missing dates cannot establish the exact time. A notice is not
+automatically applied. Registry alias discovery also recognizes bounded explicit and reversed definitions;
+negated definitions and codes are not intended as aliases. It still requires manual review.
+
+To project one such reply to a **new** private K draft, use `--k-out` instead of `--out`:
+
+```bash
+freehand document audit letters.txt --namespace project --doc letters --ir letters.json \
+  --rules contract.txt --rules-doc contract --rules-ir contract.json --line 1:70 --k-out screen
+```
+
+`--line` selects the approval body, not a message header. A single related proposal is required. This opt-in
+projection uses fixed review templates, not contract law. Source text goes only into constrained quotations;
+unsupported quotation marks and multi-page citations stop the projection. Both source snapshots are replayed.
+`report.json` binds each proposed Boolean to its source(s), spans and block hashes. `kf quotes` checks quotation
+presence, **not the truth of these judgments**. `fill`, `check`, then `verify` must also succeed before the
+output directory is released. The CLI never uses `--trust` or a registry. Select a local launcher with `--kf`.
+
+- `senderMatch` checks display-name roles, listed domains and no observed header collisions. It neither proves
+  identity nor evaluates alternative delegations. `threadMatch` requires an explicit reply ID and later timestamp.
+- `scopeMatch` checks matching segment and quantity tokens and compatible units. `priceMatch` requires exactly
+  one recognized price in each act and equal price tokens/units. No implicit currency or separator conversions.
+  A missing comparison is **omitted**, not made false: `samePriceToken` can be undetermined even if the
+  two-price requirement fails. Source tokens can mention old or illustrative prices; inspect the original text.
+- `directMatch` is the conjunction of those four textual checks. `RequireBothPrices` proves a property of that
+  template, not authenticity, assent, validity, or an amount due. In particular, a subject-only link fails the
+  strict thread test without disproving that the two real emails are related. `audit.json` retains the source
+  candidates, qualifications and possible alternatives; legal validity remains open.

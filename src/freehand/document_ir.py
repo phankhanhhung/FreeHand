@@ -88,6 +88,33 @@ def save(path: Path, data: dict) -> None:
         stream.write(raw)
 
 
+def review(args, ir, index):
+    from freehand import document_audit, document_lint
+    selected = locate(ir, args.line)['block'] if args.line else None
+    other_args = (args.rules, args.rules_doc, args.rules_ir)
+    if args.kf and not args.k_out:
+        raise ValueError('Use --kf only with --k-out')
+    if all(value is None for value in other_args) and not args.k_out:
+        report = dict(format='freehand.document-lint/1', published=False, source=document_audit.source(ir),
+                      findings=document_lint.inspect(ir['blocks'], selected), gaps=document_audit.gaps(ir))
+        counts = dict(findings=len(report['findings']))
+    elif all(other_args):
+        with artifacts.open_index(args.rules) as (other, sha, _):
+            rules = validate(other, identity(args.rules_doc, args.namespace, sha), args.rules_ir)
+            report = document_audit.audit(ir, rules, selected)
+            report['rule_findings'] = document_lint.inspect(rules['blocks'])
+            if args.k_out:
+                from freehand.document_screen import compile_screen
+                return compile_screen(args, report, ir, rules, index, other)
+        counts = dict(approvals=len(report['approvals']), corrections=len(report['corrections']))
+    else:
+        raise ValueError('Supply --rules, --rules-doc and --rules-ir together for an email/contract audit')
+    if not args.out:
+        return report
+    save(args.out, report)
+    return dict(**identity(ir['doc'], ir['namespace'], ir['sha256']), out=str(args.out), **counts, published=False)
+
+
 def execute(args: argparse.Namespace) -> dict:
     with artifacts.open_index(args.file) as (index, digest, _):
         source = identity(args.doc, args.namespace, digest)
@@ -99,16 +126,7 @@ def execute(args: argparse.Namespace) -> dict:
             ir = validate(index, source, args.ir)
             detail = dict(reproduced=True)
             if args.operation == 'audit':
-                from freehand.document_audit import audit
-                with artifacts.open_index(args.rules) as (other, sha, _):
-                    rules = validate(other, identity(args.rules_doc, args.namespace, sha), args.rules_ir)
-                selected = locate(ir, args.line)['block'] if args.line else None
-                report = audit(ir, rules, selected)
-                if not args.out:
-                    return report
-                save(args.out, report)
-                return dict(**source, out=str(args.out), approvals=len(report['approvals']),
-                            corrections=len(report['corrections']), published=False)
+                return review(args, ir, index)
             if args.line:
                 detail.update(locate(ir, args.line))
     return dict(**source, format=FORMAT, extractor=EXTRACTOR, ir_sha256=fingerprint(ir), summary=ir['summary'],
@@ -132,11 +150,14 @@ def register(sub: Any) -> None:
     extract = actions.add_parser('extract', help='extract a PDF or UTF-8 document into a private D-IR file')
     extract.add_argument('--out', type=Path, required=True, help='new JSON file; contains full source text')
     check = actions.add_parser('validate', help='rebuild and compare all blocks, references and candidates')
-    audit = actions.add_parser('audit', help='compare email approval cues with proposed roles and dated authority')
-    audit.add_argument('--rules', type=Path, required=True, help='separate contract or policy source')
-    audit.add_argument('--rules-doc', required=True)
-    audit.add_argument('--rules-ir', type=Path, required=True)
-    audit.add_argument('--out', type=Path, help='new JSON report (default: stdout)')
+    audit = actions.add_parser('audit', help='check policy gaps or compare emails with roles and authority')
+    audit.add_argument('--rules', type=Path, help='separate contract or policy source')
+    audit.add_argument('--rules-doc')
+    audit.add_argument('--rules-ir', type=Path)
+    dest = audit.add_mutually_exclusive_group()
+    dest.add_argument('--out', type=Path, help='new JSON report (default: stdout)')
+    dest.add_argument('--k-out', type=Path, help='new K screening draft directory for one price reply at --line')
+    audit.add_argument('--kf', type=Path, help='explicit local kf executable for --k-out')
     for action in (check, audit):
         action.add_argument('--ir', type=Path, required=True)
         action.add_argument('--line', help='select the block at physical PAGE:LINE after validation')
