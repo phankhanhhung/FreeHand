@@ -675,3 +675,37 @@ output directory is released. The CLI never uses `--trust` or a registry. Select
   template, not authenticity, assent, validity, or an amount due. In particular, a subject-only link fails the
   strict thread test without disproving that the two real emails are related. `audit.json` retains the source
   candidates, qualifications and possible alternatives; legal validity remains open.
+
+### K-first evidence lookup: one missing price input
+
+`freehand document focus` is an opt-in probe for the same single reply/request pair as the screening example.
+It does not change D-IR, use `kf nl`, open a registry or decide a legal question. Inspect the selected source
+screen first; `--reviewed-screen` explicitly permits the checked K scenario's textual observations to be used
+in memory. `--question direct-match` checks the narrow comparison template. `--question same-price` asks
+whether the exact **number spelling and unit token** match, not whether two currency values are economically
+equal. The K module models the two input terms separately and leaves unobserved terms open.
+
+```bash
+freehand document focus letters.txt --namespace project --doc letters --ir letters.json \
+  --rules contract.txt --rules-doc contract --rules-ir contract.json --line 1:70 \
+  --question same-price --reviewed-screen --out gap.json
+```
+
+A completed proof stops, even when a related input is still unknown. Only an `undetermined` answer naming
+exactly one supported price input can open a lookup. The anchor was already checked by the text screen; a
+new window contains at most the anchor and its immediate neighboring body blocks **in that one message**,
+up to 3,200 source characters. No header, other message, counterpart price or full record is sent. Conflicting
+literal terms, an ambiguous pair, unsupported missing inputs or a solver failure require human review instead.
+The window is only a retrieval hint; a miss says nothing about the rest of the message or file.
+
+By default the command outputs the window but calls no model. With `--local-port PORT --model NAME`, an
+explicitly started OpenAI-compatible Chat Completions service at **127.0.0.1:PORT** may answer one narrow
+extraction question. Run a trusted local model; this client cannot vouch for a user-installed service that
+itself forwards prompts. No environment proxy, redirect, credential, cloud fallback or tool call is used.
+
+A model reply can only be `not_stated`, `ambiguous`, or one `found` quotation. The command checks the exact
+unambiguous source slice and supported unit-price token; it does not establish that the quote means what was
+proposed. Status `proposal_only` leaves the K answer unchanged. After inspecting the proposed price and its
+scope yourself, run the same question with `--reviewed-proposal proposal.json` **instead of** the local-model
+flags. Review replay pins both D-IR versions, the question, K model and source window and checks the quotation
+again. It calls K, not the model, and saves no knowledge. Use `--out` with a new private filename for each run.

@@ -167,3 +167,5 @@ def register(sub: Any) -> None:
         action.add_argument('file', type=Path)
         action.add_argument('--namespace', default='default')
         action.add_argument('--doc', required=True)
+    from freehand import document_focus
+    document_focus.register(actions)
