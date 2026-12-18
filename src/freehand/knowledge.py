@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from freehand import artifacts, knowledge_aliases as aliases, knowledge_store as store
+from freehand import artifacts, knowledge_aliases as aliases, knowledge_alignment as alignment, knowledge_store as store
 
 NAME = r'[^\W\d]\w*'
 QUALIFIED = rf'{NAME}(?:\.{NAME})*'
@@ -105,7 +105,7 @@ def page_text(index: sqlite3.Connection, page: int) -> str:
 
 
 def binding(db: sqlite3.Connection, link: dict, symbols: dict) -> tuple:
-    check_keys(link, 'page entity symbol concept value declaration quote')
+    check_keys(link, 'page entity symbol concept value declaration quote signature')
     page = link.get('page')
     if type(page) is not int or not 1 <= page <= artifacts.MAX_PAGES:
         raise ValueError('Expected a positive physical page number')
@@ -129,9 +129,14 @@ def binding(db: sqlite3.Connection, link: dict, symbols: dict) -> tuple:
         # kf form delimiters must not turn an observation into a hole, a comment or another statement.
         if any(s in value for s in ('--', '##', '?')) or '##' in quote or re.search('["“”]', quote):
             raise ValueError('Unsupported kf form delimiter; use a shorter quote or a plain K value')
-    elif not declaration:
-        raise ValueError('Include a fact value or a K declaration reference')
-    return page, entity and entity['id'], concept['id'], symbol, value, declaration, quote
+    elif not declaration and 'signature' not in link:
+        raise ValueError('Include a fact value, signature or K declaration reference')
+    row = (page, entity and entity['id'], concept['id'], symbol, value, declaration, quote)
+    if 'signature' in link:
+        if entity:
+            raise ValueError('Use a separate concept-level link for a signature, not an entity fact')
+        return (*row, alignment.encode(link['signature']))
+    return row
 
 
 def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
@@ -152,7 +157,7 @@ def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
             if last_page != page:
                 folded = artifacts.normalized(page_text(index, page))
                 last_page = page
-            if artifacts.normalized(link[-1]) not in folded:
+            if artifacts.normalized(link[6]) not in folded:
                 raise ValueError(f'{doc}: quote not found on physical page {page}')
     # Require the previous revision on replacement so concurrent edits cannot overwrite one another.
     signature = hashlib.sha256(json.dumps(sorted(map(json.dumps, links))).encode()).hexdigest()
@@ -165,7 +170,8 @@ def ingest(db: sqlite3.Connection, base: Path, spec: dict) -> dict:
         rev += 1
         db.execute('INSERT INTO main.documents VALUES (scope(),?,?,?,?,?)', (doc, rev, str(path), digest, signature))
         db.executemany('INSERT INTO main.links VALUES (scope(),?,?,?,?,?,?,?,?,?)',
-                       [(doc, rev, *link) for link in links])
+                       [(doc, rev, *link[:7]) for link in links])
+        alignment.save_signatures(db, doc, rev, [(r[2], r[0], r[6], r[7]) for r in links if len(r) == 8])
     return dict(doc=doc, revision=rev, sha256=digest, links=len(links), unchanged=same)
 
 
@@ -327,6 +333,30 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
     if args.operation == 'namespaces':
         return dict(results=[dict(r) for r in db.execute('SELECT * FROM namespaces ORDER BY namespace')])
     module = registry_module(db)
+    if args.operation in ('signatures', 'alignments'):
+        rows = (alignment.signatures if args.operation == 'signatures' else alignment.queue)(db, args.history)
+        if args.operation == 'signatures':
+            if args.concept:
+                key = resolve(db, 'concept', args.concept)['id']
+                rows = [r for r in rows if r['concept'] == key]
+            if args.doc:
+                rows = [r for r in rows if r['doc'] == args.doc]
+        else:
+            if args.concept:
+                key = resolve(db, 'concept', args.concept)['id']
+                rows = [r for r in rows if key in (r['left']['concept'], r['right']['concept'])]
+            if args.status:
+                rows = [r for r in rows if r['status'] == args.status and (args.history or not r['stale'])]
+            if args.html:
+                return alignment.report(rows, args.namespace)
+        return dict(module=module, **paged(rows[args.offset:], args))
+    if args.operation == 'align':
+        rows = alignment.align(db, args.left, args.right, args.queue)
+        return dict(module=module, queued=args.queue, total=len(rows), **paged(rows[args.offset:], args))
+    if args.operation == 'review-alignment':
+        return dict(module=module, **alignment.review(db, args))
+    if args.operation == 'rate-proof':
+        return alignment.proof(db, args.id)
     if args.operation in ('discover', 'propose'):
         if args.operation == 'propose':
             result = aliases.manual(db, args, resolve(db, 'entity', args.entity)['id'])
@@ -367,7 +397,8 @@ def execute(db: sqlite3.Connection, args: argparse.Namespace) -> dict | str:
 def run(args: argparse.Namespace) -> int:
     try:
         namespace = text(args.namespace, 'namespace', r'[\w.-]+')
-        writing = args.operation in ('apply', 'discover', 'review', 'propose')
+        writing = args.operation in ('apply', 'discover', 'review', 'propose', 'review-alignment')
+        writing = writing or (args.operation == 'align' and args.queue)
         if not 1 <= getattr(args, 'limit', 20) <= 100 or getattr(args, 'offset', 0) < 0:
             raise ValueError('Use a limit from 1 to 100 and a nonnegative offset')
         uri = args.db.absolute().as_uri() + ('?mode=rw' if writing else '?mode=ro')
@@ -389,7 +420,8 @@ def run(args: argparse.Namespace) -> int:
                         raise ValueError('Empty registry: apply a manifest first')
                     store.initialize(db)
                 if version == 1:
-                    v2_only = ('namespaces', 'history', 'proposals', 'mentions')
+                    v2_only = ('namespaces', 'history', 'proposals', 'mentions', 'signatures', 'alignments',
+                               'align', 'rate-proof')
                     if writing or namespace != 'default' or args.operation in v2_only:
                         raise ValueError('Read-only v1 registry: migrate --output NEW_DB before using v2 features')
                 else:
@@ -426,12 +458,28 @@ def register(sub: Any) -> None:
     proposals = actions.add_parser('proposals', help='list pending alias suggestions and source evidence')
     proposals.add_argument('--doc')
     proposals.add_argument('--history', action='store_true', help='include decisions and superseded proposals')
-    review = actions.add_parser('review', help='decide or reopen one alias proposal explicitly')
-    review.add_argument('id', type=int)
-    review.add_argument('action', choices=['accept', 'reject', 'reopen'])
-    review.add_argument('--version', type=int, required=True)
-    review.add_argument('--actor', required=True)
-    review.add_argument('--reason', required=True)
+    sigs = actions.add_parser('signatures', help='definition signatures by source and revision')
+    sigs.add_argument('--doc')
+    sigs.add_argument('--concept')
+    sigs.add_argument('--history', action='store_true')
+    pairs = actions.add_parser('alignments', help='list reviewed and proposed concept comparisons')
+    pairs.add_argument('--history', action='store_true')
+    pairs.add_argument('--concept')
+    pairs.add_argument('--status', choices=('pending', 'accepted', 'rejected'))
+    pairs.add_argument('--html', action='store_true', help='offline side-by-side report, all results')
+    compare = actions.add_parser('align', help='compare signatures, oriented from smaller ID to larger ID')
+    compare.add_argument('left', type=int)
+    compare.add_argument('right', type=int, nargs='?', help='omit to match the same measure or concept')
+    compare.add_argument('--queue', action='store_true', help='save all matching pairs for review (not just one page)')
+    proof = actions.add_parser('rate-proof', help='emit conversion.k for kf verify; expects an alignment ID')
+    proof.add_argument('id', type=int)
+    for name, subject in [('review', 'alias'), ('review-alignment', 'concept comparison')]:
+        review = actions.add_parser(name, help=f'decide or reopen one {subject} proposal explicitly')
+        review.add_argument('id', type=int)
+        review.add_argument('action', choices=['accept', 'reject', 'reopen'])
+        review.add_argument('--version', type=int, required=True)
+        review.add_argument('--actor', required=True)
+        review.add_argument('--reason', required=True)
     p = actions.add_parser('apply', help='atomically import a reviewed JSON manifest (see docs/knowledge.md)')
     p.add_argument('manifest', type=Path)
     p.add_argument('--dry-run', action='store_true', help='validate without committing registry changes')
@@ -451,7 +499,7 @@ def register(sub: Any) -> None:
     page.add_argument('--page', type=int, required=True)
     for p in (docs, lookup):
         p.add_argument('--history', action='store_true', help='include superseded revisions')
-    for p in (docs, lookup, preview, inspect, history, proposals, evidence):
+    for p in (docs, lookup, preview, inspect, history, proposals, evidence, sigs, pairs, compare):
         p.add_argument('--limit', type=int, default=20)
         p.add_argument('--offset', type=int, default=0)
     lookup.add_argument('--concept')

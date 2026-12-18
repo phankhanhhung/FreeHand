@@ -92,3 +92,19 @@ Theo skill `kf`, chỉ rõ `--path` tới module; dùng `quotes` với từng `-
 Khi có giá trị lệch, giữ cả hai và nêu ảnh hưởng bằng `judgments --impact` nếu được phép dùng `--trust`.
 Không tự thêm `chon`, không tin cậy hay duyệt thay người dùng. Khớp câu trích không chứng minh cách diễn giải.
 Báo kết luận, nguồn (ID, phiên bản, trang), luật đã dùng và phần thiếu. Phân biệt đề xuất với dữ liệu đã lưu.
+
+## 5. Đối chiếu khái niệm (v2)
+
+- `reg signatures --concept @ID` xem định nghĩa đã gắn nguồn. Thiếu chữ ký thì lập đề xuất trên liên kết
+  cấp khái niệm có `page`, `quote`, `concept` và `signature`. Giữ các liên kết khác khi đổi phiên bản.
+  Ví dụ cấu trúc `signature` cho tỷ lệ (chỉ điền điều có căn cứ):
+  `{"measure":"adoption","value_type":"Real","unit":"percent","period":"pilot","scope":["day","night"],`
+  `"exclusions":[],"formula":"100 * successful / eligible"}`. `scope` là tập đầy đủ các nhóm quan sát;
+  không biết loại trừ thì bỏ trường `exclusions`, không tự điền `[]`. Không gán hai mã đếm giống nhau vì tên gần nhau.
+- `reg align 1 2` đối chiếu hai ID chữ ký, hoặc `reg align 1` tìm cùng khái niệm hoặc cùng mã đại lượng.
+  ID nhỏ ở trái. Xem `missing`, `different`, `reason`. Chỉ `--queue` khi được phép lưu toàn bộ cặp khớp.
+- `reg alignments --status pending`, `reg alignments --html` để xem hai nguồn cạnh nhau. `review-alignment`
+  dành cho người duyệt, không duyệt thay. Không coi quyết định cũ, bị bác hay hết hiệu lực là ánh xạ hiện hành.
+- Với cặp tỷ lệ, `reg rate-proof ID` (ID cặp) xuất ra `conversion.k` trong thư mục mới. Theo skill `kf`,
+  chạy `check` rồi `verify conversion.k -p SameRate`. Chứng minh chỉ áp dụng cho hệ số, giả định cùng số đếm
+  và mẫu số dương. Không tự gộp dữ kiện hay kết luận hai định nghĩa tương đương chỉ nhờ phép đổi đơn vị.

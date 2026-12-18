@@ -215,3 +215,67 @@ requirement need not conflict: represent them with different **properties** if t
 - The registry stores **plaintext** paths, values, excerpts and history. Deleting the original or a chat does not
   purge this file. Keep it private. Delete it and any copies, source exports and the separate [page cache](fastpath.md)
   when no longer needed.
+
+## Compare concept definitions (Phase 3)
+
+The optional `signature` on a **concept-level** link describes one definition, not a value for an entity. An agent
+or analyst maps the source to these controlled IDs. Identical labels, quotes in two languages, and string similarity
+are not evidence of a common meaning on their own. This is not automatic natural-language extraction. The two
+extra tables are added transactionally on first use in a v2 registry. A manifest without signatures retains the
+original document fingerprint. For an existing document use `replaces` and the complete link set, as above.
+
+For example, given a registered concept `@rate`, the following is one entry in `documents[].links`:
+
+```json
+{
+  "concept": "@rate", "page": 1,
+  "quote": "Pilot, day and night, no further exclusions: 100 times successful divided by eligible observations.",
+  "signature": {
+    "measure": "adoption", "value_type": "Real", "unit": "percent", "period": "pilot",
+    "scope": ["day", "night"], "exclusions": [], "formula": "100 * successful / eligible"
+  }
+}
+```
+
+Use stable case-sensitive IDs with the same meaning in this namespace. `type` on the concept specifies its K owner.
+`measure` denotes the intended quantity. `scope` is the exhaustive nonempty set of atomic population groups,
+**not** a list of tags. `exclusions: []` explicitly asserts no exclusions; if unknown omit the field. A missing
+required field yields `undetermined`. A difference in the measure, owner, value type, period or counting terms is
+flagged as `distinct` for this comparison. Different exclusions or an unsupported conversion need more evidence.
+With equal counting rules, population sets determine `broader`, `narrower`, `overlapping` or `distinct`.
+
+For `Real` rates, the recognized scales are `fraction` (1), `percent` (100) and `basis_points` (10000). Use
+`successful / eligible`, `100 * successful / eligible` or `successful / eligible × 100` with your own controlled
+operand IDs. Arbitrary formulas are not executed. They remain `undetermined`. Non-rate measurements without
+formulas are compared by the declared IDs and sets, not by an algebra solver. Nothing in a signature proves that
+the analyst chose the correct IDs or transcribed every qualification. Review the actual quotes and page context.
+
+```bash
+reg signatures --concept @rate
+reg align 1 2                    # preview two signature IDs from this namespace
+reg align 1                      # compare against all current same-measure or same-concept definitions
+reg align 1 --queue              # store all matched pairs, not only the first output page
+reg alignments --status pending
+reg alignments --html > review.html
+reg alignments --concept @rate --status accepted
+reg rate-proof 2 > conversion.k  # here 2 is an alignment ID, not a signature ID
+kf check conversion.k
+kf verify conversion.k -p SameRate
+```
+
+Pairs have one stable orientation (smaller signature ID on the left), even if requested in reverse. A result with
+`scales: [a,b]` for a convertible rate means `right = left × b / a` under shared counts and positive denominator.
+`rate-proof` emits a standalone K proposition about **only this arithmetic**. Even a verified proof does not
+establish semantic identity. The offline HTML is a read-only snapshot of the selected results, not a live dashboard.
+It embeds excerpts; handle it as confidential as the registry. A reviewer decides with the actual ID and version:
+
+```bash
+reg review-alignment 2 accept --version 1 --actor reviewer --reason 'Checked numerator, population and period'
+reg alignments --history
+reg history
+```
+
+`reject` and `reopen` use the same command. `undetermined` cannot be accepted. Approval checks the source hashes.
+New revisions retire old comparisons, including changes to a signature alone. A conflicting declared relation
+marks an earlier proposal stale. History retains decisions. A review records a relation **between two source
+signatures**, not a global alias; it never converts observations, rewrites K laws or merges entities automatically.
