@@ -443,3 +443,30 @@ def test_fresh_compilation_must_detect_local_redefinition_before_discover(tmp_pa
     block = rows(tmp_path / 'build')[1]
     assert block['status'] == 'pending' and 'Ambiguous entity' in block['reason']
     assert runner == [] and before == (tmp_path / 'db').read_bytes()
+
+
+@pytest.mark.parametrize('text,line,selection,error', [
+    ('Period | Khối lượng tạm tính | Eligible\nTrial | 34 | 40', '1:2',
+     dict(SELECT, columns={'Khối lượng tạm tính':'@count'}), 'estimated or proposed'),
+    ('Period | Successful | Status\nTrial | 34 | Ước tính', '1:2', SELECT, 'estimated or proposed'),
+    ('Period | Successful | Status\nTrial | 34 | đề nghị chấp thuận', '1:2', SELECT, 'estimated or proposed'),
+    ('DỰ THẢO\nPeriod | Successful | Eligible\nTrial | 34 | 40', '1:3',
+     dict(SELECT, header='1:2'), 'whole, directly stated'),
+    ('Dự thảo:\nPanel: Count = 35', '1:2', {'parse':'statement'}, 'whole, directly stated'),
+    ('Số lượng dự kiến\n35', '1:2', dict(label='Số lượng dự kiến', entity='@a', concept='@count'), 'unambiguous'),
+])
+def test_semantic_context_blocks_numeric_projection(tmp_path, reg, mapped, runner, text, line, selection, error):
+    args, plan = mapped(text)
+    plan['blocks'] = {line: selection}
+    reg(*args, '--out', tmp_path/'out', '--plan', write(tmp_path/'plan', plan), error=error)
+    assert not runner and not (tmp_path/'out').exists()
+
+
+def test_only_the_selected_unqualified_column_can_be_projected(tmp_path, reg, mapped, runner):
+    args, plan = mapped('Period | Successful | Khối lượng tạm tính\nTrial | 34 | 40')
+    plan['blocks'] = {'1:2': SELECT}
+    out = tmp_path/'checked'
+    r = reg(*args, '--out', out, '--plan', write(tmp_path/'plan', plan))
+    assert r['fact_sources'] == 1 and runner == ['quotes', 'fill', 'check']
+    docs = read(out/'manifest.json')['documents']
+    assert [v['value'] for v in docs[0]['links']] == ['34']

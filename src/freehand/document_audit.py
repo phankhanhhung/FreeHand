@@ -44,9 +44,9 @@ class Authority:
             for c in block.get('candidates', []):
                 if c['kind'] in ('correction', 'revocation'):
                     self.revisions.append(c['id'])
-                if block['warnings']:
+                if block['warnings'] or c.get('context') != 'direct':
                     continue
-                if c['kind'] == 'revocation' and (notice := review.revoked(block['text'])):
+                if c['kind'] == 'revocation' and (notice := review.revoked(c.get('quote', block['text']))):
                     who, scope, day = notice
                     self.revocations[who, scope].append((c['id'], day))
                 if c.get('relation') == 'represents':
@@ -164,21 +164,22 @@ def audit(ir: dict, rules: dict, selected: dict | None = None) -> dict:
         elif 'message' in block:
             bodies[block['message']].append(block)
         for c in block.get('candidates', []):
-            if 'message' in c and c['kind'] == 'proposal':
+            if 'message' in c and c['kind'] == 'proposal' and c.get('context') == 'direct':
                 requests[c['message']].append((block, c))
     headers = review.Headers(messages.values())
     approvals, corrections = [], []
     for block in ir['blocks'] if selected is None else [selected]:
         for c in block.get('candidates', []):
-            if c['kind'] == 'correction' and 'record' in c:
+            if c['kind'] == 'correction' and c.get('context') == 'direct' and 'record' in c:
                 header = messages[c['message']]
                 hint = header.get('reply', {})
                 original = bodies.get(hint.get('candidate'), [])
                 corrections.append(dict(evidence=c['id'], header=header['id'], message=header['label'],
-                                        page=c['page'], record=c['record'], quote=block['text'], target_hint=hint,
+                                        page=c['page'], record=c['record'], quote=c.get('quote', block['text']),
+                                        target_hint=hint,
                                         replacement=c['replacement'], possible_row=possible_row(c, original),
                                         missing=c['missing'], validity='undetermined'))
-            if c['kind'] != 'approval' or 'message' not in c:
+            if c['kind'] != 'approval' or c.get('context') != 'direct' or 'message' not in c:
                 continue
             message = messages[c['message']]
             sender = message['headers']

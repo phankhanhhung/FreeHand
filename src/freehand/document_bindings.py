@@ -6,6 +6,7 @@ import re
 
 from freehand import knowledge
 from freehand.artifacts import normalized
+from freehand.document_semantics import unsafe_observation
 
 INTEGER = re.compile(r'0|[1-9][0-9]{0,17}')
 
@@ -42,6 +43,8 @@ class Projection:
         name, expected = next(iter(key.items()))
         if name not in labels or name in columns or columns.keys() - set(labels):
             raise ValueError('Use exact column names and keep the key separate')
+        if any(unsafe_observation(c) for c in node['cells']) or any(unsafe_observation(c) for c in columns):
+            raise ValueError('Do not project draft, estimated or proposed table values')
         index = labels.index(name)
         cache = (header['id'], index)
         if cache not in self.counts:
@@ -62,6 +65,10 @@ class Projection:
                 or len(node.get('candidates', ())) != 1):
             raise ValueError('Expected one supported, unambiguous D-IR observation outside email')
         item, = node['candidates']
+        a, b = (item['span'][k] for k in ('start', 'end'))
+        if (item['context'] != 'direct' or item.get('qualifier_blocks') or node['text'][:a].strip()
+                or node['text'][b:].strip()):
+            raise ValueError('Expected one whole, directly stated D-IR observation')
         row['candidate'] = item['id']
         if item['kind'] == 'table_record':
             facts = self.table(node, spec)

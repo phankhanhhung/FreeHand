@@ -13,7 +13,7 @@ from typing import Any
 from freehand import artifacts, document_structure as structure, knowledge
 
 FORMAT = 'freehand.document-ir/1'
-EXTRACTOR = 1
+EXTRACTOR = 2
 MAX_BYTES = 96_000_000
 
 
@@ -29,7 +29,9 @@ def build(index: sqlite3.Connection, source: dict) -> dict:
     kinds = Counter(b['kind'] for b in blocks)
     warnings = Counter(w for b in blocks for w in b['warnings'])
     candidates = Counter(c['kind'] for b in blocks for c in b.get('candidates', []))
-    stats.update(blocks=len(blocks), kinds=dict(kinds), warnings=dict(warnings), candidates=dict(candidates),
+    contexts = Counter(c['context'] for b in blocks for c in b.get('candidates', []))
+    stats.update(semantic_contexts=dict(contexts), blocks=len(blocks), kinds=dict(kinds), warnings=dict(warnings),
+                 candidates=dict(candidates),
                  blocks_without_candidates=sum(not b.get('candidates') for b in blocks),
                  subject_replies=sum(b.get('reply', {}).get('via') == 'subject_only' for b in blocks))
     return dict(format=FORMAT, extractor=EXTRACTOR, **source, summary=stats, blocks=blocks)

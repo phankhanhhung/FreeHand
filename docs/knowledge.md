@@ -559,9 +559,30 @@ and complex layouts against the original. The initial limits are 12 million inde
 - Recognized mail exports use a separator such as `===== Thư 42 =====` or `=== Message 42 ===` followed by
   Vietnamese/English header lines. This is not a MIME parser. A reply has `via` and a nullable `candidate`.
   A unique prior subject match is only a hint. Forwarded/quoted text and reported approvals are not direct assent.
-- Optional `candidates` have `id` (`block#ordinal`), `kind`, `status: proposed`, `missing` and typed hints. Their
-  evidence is the block or an explicit `quote` within it. Measurements keep the original decimal/grouping tokens.
-  Day counts without a calendar definition remain unknown. A candidate is not a translation or a confirmed fact.
+- **Extractor 2 (Phase 8.3): re-extract old D-IR files.** The outer `/1` format is unchanged, but replay rejects
+  extractor 1. Recheck every selected row, label and assumption against the new IR before making a new plan;
+  do not just edit the old extractor number or digest. This does not migrate or modify any registry.
+- Optional `candidates` have `id` (`block#ordinal`), `kind`, `status: proposed`, `missing`, and `context`.
+  `span.start`/`end` are zero-based, half-open Unicode code-point offsets into `block.text`;
+  `span.first`/`after` locate those boundaries by one-based `{page,line,column}` in the Fastpath index.
+  `quote` is the exact slice if narrower than the block, including original line wraps. Candidate ordinals can
+  change with the extractor version. `semantic_contexts` counts candidates, not identities or verified events.
+- Separate assertions can share a block. `proposal`, `approval`, `denial`, `claim`, `estimate`, `observation`,
+  `correction` and `revocation` are distinctions about what the text says. `speaker` is a textual cue, not the
+  authenticated sender; `speech_act` can describe a reported or conditional approval without claiming assent.
+  Quoted forwards are structural blocks, not personal statements. Drafts and dependent tails remain qualified.
+- `obligation`, `exemption`, `permission`, `prohibition`, `definition`, `rule`, `exception` and `formula`
+  preserve scope where the grammar supports it. `conditions` distinguish necessary conditions, if/then,
+  constitutive wording and generic guards. A necessary condition never asserts the converse. `effect`,
+  `fallback`, `condition_items`, `condition_join`, `governor` and `qualifier_blocks` retain text or pointers,
+  not executable logic; unresolved boundaries/list joins stay open. `deadline` preserves an explicit bound,
+  unit and trigger when supported; day counts without a specified calendar remain unknown.
+- `quantities` on a candidate keep `raw` numbers, canonical unit tokens, syntactic roles, range endpoints or
+  bound/approximation markers, and `start`/`end` relative to the candidate quote. No decimal/grouping locale,
+  amount owed, valid signature, or effective date is inferred merely because there is a matching token.
+  `measurements` on a block are only a compatibility view of tokens; do not use them as factual premises.
+  `qualified_columns` identifies overtly provisional/claimed table fields. Context/coverage are bounded
+  Vietnamese and some English patterns, not general-purpose discourse resolution or an OCR system.
 - `audit` replays both distinct documents in the same namespace. It compares the observed sender name, explicitly
   listed domains, action scope and date bounds with proposed rules and delegations. It reports possible earlier
   requests, missing evidence, quoted approvals, corrections and review conditions. A correction can point to a
@@ -593,7 +614,9 @@ add the following fields to the copied plan, replacing its empty `blocks` object
 ```
 
 Inspect the source, units, period and meaning yourself. The exact column name, unique row key and header ID
-select cells; values cannot be supplied. Only unsigned integer cells and single-line integers following an exact
+select cells; values cannot be supplied. With extractor 2, a draft, an expressly qualified row or selected
+estimate/proposal column is not eligible for the plain-integer route. A partial or qualified statement also
+cannot use the full-line grammar. Only unsigned integer cells and single-line integers following an exact
 label (`{"label":"Minimum sample","entity":"@p","concept":"@minimum"}`) are projected this way. An explicitly
 selected `{"parse":"statement"}` or `{"parse":"rule"}` can invoke the existing bounded full-line grammar on a
 supported source statement. No raw K is taken from the document. In `--ir` mode, an unselected line remains

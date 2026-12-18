@@ -5,12 +5,10 @@ from collections import defaultdict
 import re
 
 from freehand.artifacts import normalized
+from freehand.document_payload import quantities
+from freehand.document_spans import View
 from freehand.document_semantics import PLAIN_DATE, PREFIX, SEGMENT, SCOPES, period
 
-# Compare the text of amounts. A single thousands/decimal mark need not have the same meaning in two sources.
-NUMBER = r'(?<![\w.,+−/\-])([0-9]{1,15}(?:[.,][0-9]{1,6}){0,4})\s*'
-MEASURES = r'(m[23²³]?|kg|tấn|cái|bộ|giờ|ngày)(?![\w/])'
-AMOUNT = re.compile(NUMBER + r'(?:(đồng|vnd|vnđ)\s*/\s*)?' + MEASURES)
 REVOKE = re.compile(r'thu hồi (?:ủy|uỷ) quyền (?:duyệt|phê duyệt) (' + '|'.join(map(re.escape, SCOPES)) +
                     r') (?:của|cho) (?:ông|bà) ([^,;:.()]{2,80}) (?:kể )?từ (?:ngày )?(' + PLAIN_DATE + r')\.?')
 
@@ -66,16 +64,16 @@ class Headers:
 
 
 def terms(quote: str) -> dict:
-    prices, quantities = [], []
+    prices, volumes = [], []
     text = normalized(quote)
-    for match in AMOUNT.finditer(text):
-        prefix = text[:match.start()].rstrip()
-        if prefix and prefix[-1] in '−-+0123456789':
+    for item in quantities(View(quote)):
+        # An endpoint, limit, target or estimated amount is not an exact term for this comparison.
+        if 'comparison' in item or item['raw'].startswith(('+', '-', '−')):
             continue
-        raw, currency, unit = match.groups()
-        unit = unit.replace('²', '2').replace('³', '3')
-        (prices if currency else quantities).append(dict(raw=raw, unit=unit))
-    return dict(prices=prices, quantities=quantities, segments=SEGMENT.findall(text))
+        if item['role'] in ('unit_price', 'quantity'):
+            (prices if item['role'] == 'unit_price' else volumes).append(
+                dict(raw=item['raw'], unit=item['unit'].rsplit('/', 1)[-1]))
+    return dict(prices=prices, quantities=volumes, segments=SEGMENT.findall(text))
 
 
 def named_pair(first: dict, second: dict) -> bool | None:

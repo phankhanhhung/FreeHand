@@ -68,12 +68,16 @@ def render(request, act, sources):
                 raise ValueError('Review multi-page evidence manually')
             page = block['spans'][0]['page']
             pages.add((source, page))
-            quote = ' '.join(block['text'].split())
+            candidate = next((c for c in block.get('candidates', ()) if c['id'] == key), None)
+            quote = ' '.join((candidate or block).get('quote', block['text']).split())
             # Never let the form grammar silently split, abbreviate, or truncate a source note.
             if not quote.isprintable() or any(c in quote for c in ('"', '“', '”', '…', '...')):
                 raise ValueError('Unsupported quote delimiters in evidence; review manually')
             notes.append(f'{source}@{key} p.{page} "{quote}"')
-            trail.append(dict(source=source, doc=ir['doc'], id=key, sha256=block['sha256'], spans=block['spans']))
+            pointer = dict(source=source, doc=ir['doc'], id=key, sha256=block['sha256'], spans=block['spans'])
+            if candidate:
+                pointer['span'] = candidate['span']
+            trail.append(pointer)
         evidence[field] = trail
         lines.append(f'pair.{field} = {str(value).lower()} -- ' + ' '.join(notes))
     lines.extend('hoi: pair.' + k for k in ['samePriceToken', *GATES.values()])

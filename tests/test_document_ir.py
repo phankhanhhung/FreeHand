@@ -340,8 +340,8 @@ def test_estimated_quantities_in_plain_text_are_not_labelled_observations():
 @pytest.mark.parametrize('suffix,expected', [
     ('không dùng khối lượng tạm tính.', ['formula']),
     ('không sử dụng số liệu ước tính.', ['formula']),
-    ('không dùng khối lượng tạm tính; tổng hiện tại ước tính 15 m.', ['estimate']),
-    ('tạm tính 50 m theo bản vẽ.', ['estimate']),
+    ('không dùng khối lượng tạm tính; tổng hiện tại ước tính 15 m.', ['formula', 'estimate']),
+    ('tạm tính 50 m theo bản vẽ.', ['formula', 'estimate']),
 ])
 def test_exclusion_of_estimates_does_not_turn_a_formula_into_an_estimate(suffix, expected):
     row = annotated('Điều 1. Quy tắc\n1.1. Số lượng = tổng khối lượng đã nghiệm thu; ' + suffix)[1]
