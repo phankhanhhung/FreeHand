@@ -1,0 +1,595 @@
+{
+ "SourceOnly": {
+  "logical": "undetermined",
+  "used_premises": [],
+  "fidelity": {
+   "doorway/ComparableEvidence": "exact",
+   "doorway/DefinitelyBelow": "exact",
+   "doorway/DefinitelyEnough": "exact",
+   "doorway/SourceOnly/g1": "exact",
+   "doorway/SourceOnly/g2": "exact"
+  },
+  "witnesses": [
+   {
+    "value": "false",
+    "model": {
+     "d.applicableRevision": "true",
+     "d.checkedMeasurement": "false",
+     "d.comparable": "false",
+     "d.lowerMm": "0",
+     "d.meetsMinimum": "false",
+     "d.minimumMm": "850",
+     "d.sameMeasure": "false",
+     "d.sameOccurrence": "false",
+     "d.upperMm": "0"
+    }
+   },
+   {
+    "value": "true",
+    "model": {
+     "d.applicableRevision": "true",
+     "d.checkedMeasurement": "false",
+     "d.comparable": "false",
+     "d.lowerMm": "1/2",
+     "d.meetsMinimum": "true",
+     "d.minimumMm": "850",
+     "d.sameMeasure": "false",
+     "d.sameOccurrence": "false",
+     "d.upperMm": "0"
+    }
+   }
+  ],
+  "solutions": [
+   "false",
+   "true"
+  ],
+  "needs": [
+   {
+    "law": "doorway/ComparableEvidence",
+    "instance": "doorway/ComparableEvidence[x=d]",
+    "modality": "strict",
+    "concludes": "d.comparable = true",
+    "undecided": [
+     "d.sameOccurrence = true",
+     "d.sameMeasure = true",
+     "d.checkedMeasurement = true",
+     "d.lowerMm >= 0",
+     "d.upperMm >= d.lowerMm"
+    ],
+    "missing": [
+     "d.checkedMeasurement",
+     "d.lowerMm",
+     "d.sameMeasure",
+     "d.sameOccurrence",
+     "d.upperMm"
+    ]
+   },
+   {
+    "law": "doorway/DefinitelyBelow",
+    "instance": "doorway/DefinitelyBelow[x=d]",
+    "modality": "strict",
+    "concludes": "d.meetsMinimum = false",
+    "undecided": [
+     "d.comparable = true",
+     "d.upperMm < d.minimumMm"
+    ],
+    "missing": [
+     "d.comparable",
+     "d.upperMm"
+    ]
+   },
+   {
+    "law": "doorway/DefinitelyEnough",
+    "instance": "doorway/DefinitelyEnough[x=d]",
+    "modality": "strict",
+    "concludes": "d.meetsMinimum = true",
+    "undecided": [
+     "d.comparable = true",
+     "d.lowerMm >= d.minimumMm"
+    ],
+    "missing": [
+     "d.comparable",
+     "d.lowerMm"
+    ]
+   }
+  ],
+  "missing": [
+   {
+    "value_of": "d.checkedMeasurement",
+    "needed_by": [
+     "doorway/ComparableEvidence[x=d]"
+    ]
+   },
+   {
+    "value_of": "d.lowerMm",
+    "needed_by": [
+     "doorway/ComparableEvidence[x=d]",
+     "doorway/DefinitelyEnough[x=d]"
+    ]
+   },
+   {
+    "value_of": "d.sameMeasure",
+    "needed_by": [
+     "doorway/ComparableEvidence[x=d]"
+    ]
+   },
+   {
+    "value_of": "d.sameOccurrence",
+    "needed_by": [
+     "doorway/ComparableEvidence[x=d]"
+    ]
+   },
+   {
+    "value_of": "d.upperMm",
+    "needed_by": [
+     "doorway/ComparableEvidence[x=d]",
+     "doorway/DefinitelyBelow[x=d]"
+    ]
+   }
+  ],
+  "execution": "completed",
+  "label": [],
+  "ask": "value",
+  "target": "d.meetsMinimum",
+  "query": null,
+  "scenario": "doorway/SourceOnly",
+  "kb_version": "85faf80c10057ca126007b998f4260a74fb3be66df668cbe17ea877ab0c695c5",
+  "engine_versions": {
+   "kfoundation": "0.1.0",
+   "z3": "5.5.0",
+   "sympy": "1.14.0",
+   "clingo": "5.8.3"
+  },
+  "checked_by": [],
+  "limits": {
+   "max_resolutions": 64,
+   "max_visited": 4096,
+   "timeout_ms": 5000
+  },
+  "key": "doorway/SourceOnly?d.meetsMinimum",
+  "premise_versions": {},
+  "submission": 1
+ },
+ "Below": {
+  "logical": "proven",
+  "value": {
+   "value": false,
+   "unit": null,
+   "text": "false"
+  },
+  "used_premises": [
+   "doorway/Below/a1",
+   "doorway/Below/a2",
+   "doorway/Below/a3",
+   "doorway/Below/a4",
+   "doorway/Below/a5",
+   "doorway/ComparableEvidence",
+   "doorway/DefinitelyBelow",
+   "doorway/SourceOnly/g1",
+   "doorway/SourceOnly/g2"
+  ],
+  "label": [
+   [
+    "doorway/Below/a1",
+    "doorway/Below/a2",
+    "doorway/Below/a3",
+    "doorway/Below/a4",
+    "doorway/Below/a5",
+    "doorway/ComparableEvidence",
+    "doorway/DefinitelyBelow",
+    "doorway/SourceOnly/g1",
+    "doorway/SourceOnly/g2"
+   ]
+  ],
+  "derivation": {
+   "rule": "refutation",
+   "engine": "smt",
+   "result": {
+    "value": false,
+    "unit": null,
+    "text": "false"
+   },
+   "premises": [
+    "doorway/Below/a1",
+    "doorway/Below/a2",
+    "doorway/Below/a3",
+    "doorway/Below/a4",
+    "doorway/Below/a5",
+    "doorway/ComparableEvidence",
+    "doorway/DefinitelyBelow",
+    "doorway/SourceOnly/g1",
+    "doorway/SourceOnly/g2"
+   ],
+   "law_instances": [
+    {
+     "law": "doorway/ComparableEvidence",
+     "bindings": {
+      "x": "d"
+     }
+    },
+    {
+     "law": "doorway/DefinitelyBelow",
+     "bindings": {
+      "x": "d"
+     }
+    }
+   ],
+   "steps": [],
+   "checked": true,
+   "checked_by": [
+    "z3:substitution",
+    "z3:qfnra-nlsat"
+   ],
+   "checked_how": "substituted back: premises satisfied (Z3); no second value: re-proved with the qfnra-nlsat tactic",
+   "independent": false,
+   "engine_versions": {
+    "kfoundation": "0.1.0",
+    "z3": "5.5.0",
+    "sympy": "1.14.0",
+    "clingo": "5.8.3"
+   },
+   "checks": {
+    "substitution": true,
+    "uniqueness": true
+   },
+   "id": "adhoc/acfb2f0967e5",
+   "conclusion": "d.meetsMinimum",
+   "hash": "46001d7c214073114f51364a3d8457ef81b3e3d46b4c9765aec12a32d58f2efc"
+  },
+  "fidelity": {
+   "doorway/Below/a1": "exact",
+   "doorway/Below/a2": "exact",
+   "doorway/Below/a3": "exact",
+   "doorway/Below/a4": "exact",
+   "doorway/Below/a5": "exact",
+   "doorway/ComparableEvidence": "exact",
+   "doorway/DefinitelyBelow": "exact",
+   "doorway/SourceOnly/g1": "exact",
+   "doorway/SourceOnly/g2": "exact"
+  },
+  "execution": "completed",
+  "ask": "value",
+  "target": "d.meetsMinimum",
+  "query": null,
+  "scenario": "doorway/Below",
+  "kb_version": "85faf80c10057ca126007b998f4260a74fb3be66df668cbe17ea877ab0c695c5",
+  "engine_versions": {
+   "kfoundation": "0.1.0",
+   "z3": "5.5.0",
+   "sympy": "1.14.0",
+   "clingo": "5.8.3"
+  },
+  "checked_by": [
+   "z3:substitution",
+   "z3:qfnra-nlsat"
+  ],
+  "limits": {
+   "max_resolutions": 64,
+   "max_visited": 4096,
+   "timeout_ms": 5000
+  },
+  "key": "doorway/Below?d.meetsMinimum",
+  "premise_versions": {
+   "doorway/Below/a1": 1,
+   "doorway/Below/a2": 1,
+   "doorway/Below/a3": 1,
+   "doorway/Below/a4": 1,
+   "doorway/Below/a5": 1,
+   "doorway/ComparableEvidence": 1,
+   "doorway/DefinitelyBelow": 1,
+   "doorway/SourceOnly/g1": 1,
+   "doorway/SourceOnly/g2": 1
+  },
+  "submission": 1
+ },
+ "Overlap": {
+  "logical": "undetermined",
+  "used_premises": [],
+  "fidelity": {
+   "doorway/ComparableEvidence": "exact",
+   "doorway/DefinitelyBelow": "exact",
+   "doorway/DefinitelyEnough": "exact",
+   "doorway/Overlap/a1": "exact",
+   "doorway/Overlap/a2": "exact",
+   "doorway/Overlap/a3": "exact",
+   "doorway/Overlap/a4": "exact",
+   "doorway/Overlap/a5": "exact",
+   "doorway/SourceOnly/g1": "exact",
+   "doorway/SourceOnly/g2": "exact"
+  },
+  "witnesses": [
+   {
+    "value": "false",
+    "model": {
+     "d.applicableRevision": "true",
+     "d.checkedMeasurement": "true",
+     "d.comparable": "true",
+     "d.lowerMm": "845",
+     "d.meetsMinimum": "false",
+     "d.minimumMm": "850",
+     "d.sameMeasure": "true",
+     "d.sameOccurrence": "true",
+     "d.upperMm": "851"
+    }
+   },
+   {
+    "value": "true",
+    "model": {
+     "d.applicableRevision": "true",
+     "d.checkedMeasurement": "true",
+     "d.comparable": "true",
+     "d.lowerMm": "845",
+     "d.meetsMinimum": "true",
+     "d.minimumMm": "850",
+     "d.sameMeasure": "true",
+     "d.sameOccurrence": "true",
+     "d.upperMm": "851"
+    }
+   }
+  ],
+  "solutions": [
+   "false",
+   "true"
+  ],
+  "needs": [],
+  "execution": "completed",
+  "label": [],
+  "ask": "value",
+  "target": "d.meetsMinimum",
+  "query": null,
+  "scenario": "doorway/Overlap",
+  "kb_version": "85faf80c10057ca126007b998f4260a74fb3be66df668cbe17ea877ab0c695c5",
+  "engine_versions": {
+   "kfoundation": "0.1.0",
+   "z3": "5.5.0",
+   "sympy": "1.14.0",
+   "clingo": "5.8.3"
+  },
+  "checked_by": [],
+  "limits": {
+   "max_resolutions": 64,
+   "max_visited": 4096,
+   "timeout_ms": 5000
+  },
+  "key": "doorway/Overlap?d.meetsMinimum",
+  "premise_versions": {},
+  "submission": 1
+ },
+ "Above": {
+  "logical": "proven",
+  "value": {
+   "value": true,
+   "unit": null,
+   "text": "true"
+  },
+  "used_premises": [
+   "doorway/Above/a1",
+   "doorway/Above/a2",
+   "doorway/Above/a3",
+   "doorway/Above/a4",
+   "doorway/Above/a5",
+   "doorway/ComparableEvidence",
+   "doorway/DefinitelyEnough",
+   "doorway/SourceOnly/g1",
+   "doorway/SourceOnly/g2"
+  ],
+  "label": [
+   [
+    "doorway/Above/a1",
+    "doorway/Above/a2",
+    "doorway/Above/a3",
+    "doorway/Above/a4",
+    "doorway/Above/a5",
+    "doorway/ComparableEvidence",
+    "doorway/DefinitelyEnough",
+    "doorway/SourceOnly/g1",
+    "doorway/SourceOnly/g2"
+   ]
+  ],
+  "derivation": {
+   "rule": "refutation",
+   "engine": "smt",
+   "result": {
+    "value": true,
+    "unit": null,
+    "text": "true"
+   },
+   "premises": [
+    "doorway/Above/a1",
+    "doorway/Above/a2",
+    "doorway/Above/a3",
+    "doorway/Above/a4",
+    "doorway/Above/a5",
+    "doorway/ComparableEvidence",
+    "doorway/DefinitelyEnough",
+    "doorway/SourceOnly/g1",
+    "doorway/SourceOnly/g2"
+   ],
+   "law_instances": [
+    {
+     "law": "doorway/ComparableEvidence",
+     "bindings": {
+      "x": "d"
+     }
+    },
+    {
+     "law": "doorway/DefinitelyEnough",
+     "bindings": {
+      "x": "d"
+     }
+    }
+   ],
+   "steps": [],
+   "checked": true,
+   "checked_by": [
+    "z3:substitution",
+    "z3:qfnra-nlsat"
+   ],
+   "checked_how": "substituted back: premises satisfied (Z3); no second value: re-proved with the qfnra-nlsat tactic",
+   "independent": false,
+   "engine_versions": {
+    "kfoundation": "0.1.0",
+    "z3": "5.5.0",
+    "sympy": "1.14.0",
+    "clingo": "5.8.3"
+   },
+   "checks": {
+    "substitution": true,
+    "uniqueness": true
+   },
+   "id": "adhoc/2e11f8a3fd29",
+   "conclusion": "d.meetsMinimum",
+   "hash": "37c5379c66ce571e8af648b8b21a26e82abfa0ceab064db79d34738fa4f5a11c"
+  },
+  "fidelity": {
+   "doorway/Above/a1": "exact",
+   "doorway/Above/a2": "exact",
+   "doorway/Above/a3": "exact",
+   "doorway/Above/a4": "exact",
+   "doorway/Above/a5": "exact",
+   "doorway/ComparableEvidence": "exact",
+   "doorway/DefinitelyEnough": "exact",
+   "doorway/SourceOnly/g1": "exact",
+   "doorway/SourceOnly/g2": "exact"
+  },
+  "execution": "completed",
+  "ask": "value",
+  "target": "d.meetsMinimum",
+  "query": null,
+  "scenario": "doorway/Above",
+  "kb_version": "85faf80c10057ca126007b998f4260a74fb3be66df668cbe17ea877ab0c695c5",
+  "engine_versions": {
+   "kfoundation": "0.1.0",
+   "z3": "5.5.0",
+   "sympy": "1.14.0",
+   "clingo": "5.8.3"
+  },
+  "checked_by": [
+   "z3:substitution",
+   "z3:qfnra-nlsat"
+  ],
+  "limits": {
+   "max_resolutions": 64,
+   "max_visited": 4096,
+   "timeout_ms": 5000
+  },
+  "key": "doorway/Above?d.meetsMinimum",
+  "premise_versions": {
+   "doorway/Above/a1": 1,
+   "doorway/Above/a2": 1,
+   "doorway/Above/a3": 1,
+   "doorway/Above/a4": 1,
+   "doorway/Above/a5": 1,
+   "doorway/ComparableEvidence": 1,
+   "doorway/DefinitelyEnough": 1,
+   "doorway/SourceOnly/g1": 1,
+   "doorway/SourceOnly/g2": 1
+  },
+  "submission": 1
+ },
+ "UnknownDoor": {
+  "logical": "undetermined",
+  "used_premises": [],
+  "fidelity": {
+   "doorway/ComparableEvidence": "exact",
+   "doorway/DefinitelyBelow": "exact",
+   "doorway/DefinitelyEnough": "exact",
+   "doorway/SourceOnly/g1": "exact",
+   "doorway/SourceOnly/g2": "exact",
+   "doorway/UnknownDoor/a1": "exact",
+   "doorway/UnknownDoor/a2": "exact",
+   "doorway/UnknownDoor/a3": "exact",
+   "doorway/UnknownDoor/a4": "exact"
+  },
+  "witnesses": [
+   {
+    "value": "false",
+    "model": {
+     "d.applicableRevision": "true",
+     "d.checkedMeasurement": "true",
+     "d.comparable": "false",
+     "d.lowerMm": "839",
+     "d.meetsMinimum": "false",
+     "d.minimumMm": "850",
+     "d.sameMeasure": "true",
+     "d.sameOccurrence": "false",
+     "d.upperMm": "845"
+    }
+   },
+   {
+    "value": "true",
+    "model": {
+     "d.applicableRevision": "true",
+     "d.checkedMeasurement": "true",
+     "d.comparable": "false",
+     "d.lowerMm": "839",
+     "d.meetsMinimum": "true",
+     "d.minimumMm": "850",
+     "d.sameMeasure": "true",
+     "d.sameOccurrence": "false",
+     "d.upperMm": "845"
+    }
+   }
+  ],
+  "solutions": [
+   "false",
+   "true"
+  ],
+  "needs": [
+   {
+    "law": "doorway/ComparableEvidence",
+    "instance": "doorway/ComparableEvidence[x=d]",
+    "modality": "strict",
+    "concludes": "d.comparable = true",
+    "undecided": [
+     "d.sameOccurrence = true"
+    ],
+    "missing": [
+     "d.sameOccurrence"
+    ]
+   },
+   {
+    "law": "doorway/DefinitelyBelow",
+    "instance": "doorway/DefinitelyBelow[x=d]",
+    "modality": "strict",
+    "concludes": "d.meetsMinimum = false",
+    "undecided": [
+     "d.comparable = true"
+    ],
+    "missing": [
+     "d.comparable"
+    ]
+   }
+  ],
+  "missing": [
+   {
+    "value_of": "d.sameOccurrence",
+    "needed_by": [
+     "doorway/ComparableEvidence[x=d]"
+    ]
+   }
+  ],
+  "execution": "completed",
+  "label": [],
+  "ask": "value",
+  "target": "d.meetsMinimum",
+  "query": null,
+  "scenario": "doorway/UnknownDoor",
+  "kb_version": "85faf80c10057ca126007b998f4260a74fb3be66df668cbe17ea877ab0c695c5",
+  "engine_versions": {
+   "kfoundation": "0.1.0",
+   "z3": "5.5.0",
+   "sympy": "1.14.0",
+   "clingo": "5.8.3"
+  },
+  "checked_by": [],
+  "limits": {
+   "max_resolutions": 64,
+   "max_visited": 4096,
+   "timeout_ms": 5000
+  },
+  "key": "doorway/UnknownDoor?d.meetsMinimum",
+  "premise_versions": {},
+  "submission": 1
+ }
+}

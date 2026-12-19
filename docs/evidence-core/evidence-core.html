@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<title>Evidence Core — Lõi chứng cứ nhỏ, mở rộng bằng plugin</title>
+
+<style>
+
+@page{size:A4;margin:0}
+
+*{box-sizing:border-box}
+
+html{background:#e1e6e5}
+
+body{margin:0;
+color:#18383b;
+font:10.8pt/1.5 "Liberation Sans",sans-serif;
+-webkit-print-color-adjust:exact;
+print-color-adjust:exact}
+
+section{background:#fff;
+width:210mm;
+height:296.8mm;
+position:relative;
+padding:13mm 17mm 12mm;
+margin:10mm auto;
+break-after:page}
+
+section:last-child{break-after:auto}
+
+header,footer{display:flex;
+justify-content:space-between;
+font-size:8.3pt;
+letter-spacing:.6pt;
+align-items:center;
+color:#285e59}
+
+header{border-top:3px solid #136557;padding-top:3mm;margin-bottom:9mm}
+
+footer{position:absolute;
+bottom:10mm;
+left:17mm;
+right:17mm;
+border-top:1px solid #afc7c3;
+padding-top:3mm;
+letter-spacing:.1pt}
+
+h1,h2,.core{font-family:"Liberation Serif",serif}
+
+h1{font-size:29pt;line-height:1.1;margin:0 0 3mm}
+
+h2{font-size:15pt;line-height:1.15;color:#105f56;margin:5mm 0 1.4mm}
+
+.lead{font-size:13pt;line-height:1.38;color:#366260;margin:0 0 6mm}
+
+p{margin:0 0 3mm}
+
+strong{color:#105e52}
+
+.no{color:#9e452e}
+
+aside{border-left:3px solid #b35335;padding:3.3mm 4mm;margin:5mm 0 0;background:#fbf2e9;font-size:10.2pt}
+
+aside strong{color:#974427}
+
+pre,code{font:9pt/1.45 "DejaVu Sans Mono",monospace}
+
+pre{padding:3mm 4mm;background:#103f43;color:#fff;white-space:pre-wrap}
+
+code{color:#155e56}
+
+table{width:100%;border-collapse:collapse;font-size:10.25pt;line-height:1.4}
+
+th,td{text-align:left;padding:2.6mm 3mm;vertical-align:top;border-bottom:1px solid #cededb}
+
+th{color:white;background:#185452;font-size:9.6pt}
+
+tr:nth-child(odd) td{background:#f1f7f5}
+
+td:first-child{white-space:nowrap;color:#185452;font-weight:600}
+
+#p4 td:nth-child(2){width:33%}
+
+#p7 td:last-child{white-space:nowrap}
+
+.strip,.contents{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2mm;text-align:center}
+
+.strip>*{background:#e4f0eb;font-size:10pt;border-radius:3px;padding:3mm 0;color:#185b50}
+
+.flow{text-align:center;padding:2.4mm;color:#526761;font-size:10pt}
+
+.core{text-align:center;background:#164e50;color:white;font-size:15pt;padding:3.4mm}
+
+.cover{background:#fbfaf5}
+
+.cover h1{font-size:48pt;margin-top:17mm}
+
+.cover .lead{font-size:18.5pt;color:#984427}
+
+.cover .intro{font-size:13pt;line-height:1.45;margin-bottom:9mm}
+
+.cover h2{margin-top:10mm}
+
+.cover .contents{grid-template-columns:1fr 1fr;grid-auto-flow:row;text-align:left;margin:4mm 0 8mm}
+
+.layer{display:grid;grid-template-columns:36mm 1fr;gap:3mm;border-bottom:1px solid #c4d6d1;padding:3.2mm 2mm}
+
+.layer b{color:#105f56}
+
+.plot{background:#f1f5ec;padding:3mm 5mm;margin-top:4mm}
+
+.plot small{font-weight:bold;font-size:8pt}
+
+.chart{position:relative;height:33mm;margin:1mm 0}
+
+.bar{position:absolute;width:24%;color:#fff;font-size:9pt;line-height:7mm;text-align:center;border-radius:2px}
+
+.line{position:absolute;left:52%;height:100%;border-left:2px dashed #18383b}
+
+.line i{font-size:9pt;position:absolute;top:-2mm;left:2mm}
+
+@media print{html{background:white}
+
+section{margin:0}
+
+}
+
+</style>
+
+<body>
+<section class="cover" id="p1">
+<header><b>FREEHAND　/　EVIDENCE CORE</b>
+<span>RFC 00　 ·　 THIẾT KẾ HỆ THỐNG</span>
+</header>
+<main>
+<h1>Evidence Core</h1>
+<p class="lead">Lõi chứng cứ nhỏ, mở rộng bằng plugin</p>
+<p class="intro">Một yêu cầu trên bản vẽ, một cấu kiện BIM và một ảnh công trường có thể cùng nói về một cánh cửa.
+Làm sao biết chúng có thực sự nói về <em>cùng một cánh cửa</em>, tại cùng thời điểm, với cùng cách đo?</p>
+<div class="strip">
+<span>Bản vẽ</span>
+<span>Mô hình BIM</span>
+<span>Ảnh</span>
+<span>Phiếu đo</span>
+</div>
+<div class="flow">↓　Định vị đúng phần nguồn</div>
+<div class="core">E-IR　 /　 Lớp chứng cứ chung</div>
+<div class="flow">↓　Đối chiếu, xét duyệt và kiểm chứng bằng K</div>
+<div class="strip"><b>Kết luận</b><b>Tiền đề</b><b>Nguồn gốc</b>
+</div>
+<h2>Trong tài liệu</h2>
+<div class="contents">
+<span>02　Ranh giới của lõi</span>
+<span>03　Bốn cấu trúc dữ liệu</span>
+<span>04　Điểm neo theo miền</span>
+<span>05　Giao thức plugin</span>
+<span>06　Lịch sử một cấu kiện</span>
+<span>07　Năm phép thử với K</span>
+<span>08　Lộ trình và nghiệm thu</span>
+</div>
+<aside><strong>Phạm vi.</strong> Đây là đề xuất kiến trúc, không phải thông báo đã hỗ trợ IFC, DWG hay ảnh. Năm
+kết quả ở trang 07 được chạy bằng kf trên hồ sơ giả lập.</aside>
+</main>
+<footer>
+<span>Kiến trúc đề xuất　·　Fastpath / D-IR / kfoundation</span><b>01　/　08</b>
+</footer>
+</section>
+<section class="page" id="p2">
+<header><b>FREEHAND　/　EVIDENCE CORE</b>
+<span>RFC 00　 ·　 KIẾN TRÚC</span>
+</header>
+<main>
+<h1>Lõi làm gì, plugin làm gì?</h1>
+<p class="lead">Giữ cách xác minh nguồn trong lõi. Giao việc hiểu từng định dạng và từng nghiệp vụ cho thành phần
+chuyên trách.</p>
+<p>Fastpath hiện lập chỉ mục văn bản PDF hoặc UTF-8 theo trang, đọc toàn tệp vào RAM và giới hạn 64 MB. D-IR dùng
+trang, dòng, ký tự. Liên kết Registry hiện yêu cầu trang và câu trích. Ba giả định này không còn phù hợp khi nguồn
+là một cấu kiện 3D hoặc một vùng ảnh.</p>
+<div class="layer"><b>Fastpath</b>
+<span>Tra cứu phần cần thiết của một nguồn. Plugin lập chỉ mục theo miền; giao diện văn bản cũ vẫn trả trang và
+dòng.</span>
+</div>
+<div class="layer"><b>Plugin</b>
+<span>Đọc PDF, IFC, ảnh, đo hình học hoặc đề xuất liên kết. Mỗi plugin chịu trách nhiệm diễn giải dữ liệu của
+mình.</span>
+</div>
+<div class="layer"><b>Evidence Core</b>
+<span>Giữ danh tính nguồn, điểm neo, quan hệ nguồn gốc và biên nhận. Quản lý quyền, phiên bản và vòng đời kết
+quả.</span>
+</div>
+<div class="layer"><b>Registry / Review</b>
+<span>Đối chiếu thực thể theo dự án, giữ cả các nhận định trái nhau. Người duyệt quyết định có chấp nhận ánh xạ và
+cách diễn giải hay không.</span>
+</div>
+<div class="layer"><b>Compiler / kf</b>
+<span>Từ các lựa chọn tường minh, tạo phiếu và bản nháp K. Suy luận theo tập tiền đề được chấp nhận; giả định thử
+được giữ riêng.</span>
+</div>
+<h2>Giữ D-IR, không biến nó thành định dạng vạn năng</h2>
+<p>D-IR v1, extractor 2 vẫn phục vụ văn bản. E-IR là lớp bọc tham chiếu chung. Mesh, ảnh gốc và đám mây điểm ở
+định dạng chuyên dụng, không nhúng tất cả vào một tệp JSON.</p>
+<aside><strong>Tiêu chí thiết kế.</strong> Một nhóm khác có thể thêm loại nguồn mới mà không sửa lõi, cấu trúc
+bảng theo miền hoặc ngôn ngữ K. Thư viện native của plugin không đi vào runtime của agent.</aside>
+</main>
+<footer>
+<span>Kiến trúc đề xuất　·　Fastpath / D-IR / kfoundation</span><b>02　/　08</b>
+</footer>
+</section>
+<section class="page" id="p3">
+<header><b>FREEHAND　/　EVIDENCE CORE</b>
+<span>RFC 00　 ·　 E-IR</span>
+</header>
+<main>
+<h1>Bốn cấu trúc dữ liệu</h1>
+<p class="lead">Đủ để xác định một kết quả đến từ đâu, được tạo thế nào và khi nào cần kiểm tra lại.</p>
+<h2>01　SourceRef · Phiên bản nguồn</h2>
+<p><code>namespace · document_id · revision · blob_digest</code><br>Chép và băm theo luồng trên cùng một bản chụp
+bất biến. Phát hiện thay đổi giữa chừng, giới hạn dung lượng đĩa và byte giải nén. Hai dự án có thể có tệp giống
+hệt nhưng không chung quyền. Xref, texture và mô hình liên kết là đầu vào riêng; thiếu phải ghi rõ.</p>
+<h2>02　Anchor · Điểm neo</h2>
+<p><code>source_ref · selector_schema · selector · representation_ref?</code><br>Lõi kiểm tra kiểu đã đăng ký và
+đúng phiên bản. Plugin phân giải vị trí thành đoạn văn, đối tượng hoặc vùng hình. Khi thiếu plugin, giữ nguyên bản
+ghi và báo chưa phân giải; không tạo trang hoặc trích dẫn giả.</p>
+<h2>03　Record · Bản ghi</h2>
+<p><code>id · schema · payload_ref · anchor_ids[] · input_record_ids[] · run_id</code><br>Ghi thêm thay vì ghi đè.
+Một phép đo, một lời kể và một liên kết cùng đối tượng là những bản ghi khác nhau. Đường dẫn xuất không được có
+vòng; quan hệ nghiệp vụ có thể có vòng. Nguồn thay đổi thì đánh dấu các kết quả phụ thuộc cần rà lại.</p>
+<h2>04　Run receipt · Biên nhận lần chạy</h2>
+<p>Host ghi đầu vào và vai trò, phiên bản plugin và thư viện, cấu hình, mô hình, chẩn đoán, phạm vi đã xử lý và
+đầu ra. Cache phân vùng theo quyền và các yếu tố ảnh hưởng kết quả, không dùng riêng mã băm tệp.</p>
+<aside><strong>Duyệt là quyết định riêng.</strong> Ghim người duyệt, các nguồn, phiên bản, phép chuyển đổi và phạm
+vi diễn giải. Plugin không tự duyệt. Lỗi thực thi hoặc chỉ đọc được một phần không có nghĩa là đối tượng không tồn
+tại.</aside>
+</main>
+<footer>
+<span>Kiến trúc đề xuất　·　Fastpath / D-IR / kfoundation</span><b>03　/　08</b>
+</footer>
+</section>
+<section class="page" id="p4">
+<header><b>FREEHAND　/　EVIDENCE CORE</b>
+<span>RFC 00　 ·　 ĐỊNH VỊ</span>
+</header>
+<main>
+<h1>Mở lại đúng chi tiết</h1>
+<p class="lead">Một điểm neo có thể là đoạn chữ, vùng ảnh, đối tượng CAD hoặc thuộc tính của một cấu kiện cụ thể.</p>
+<table>
+<tr>
+<th>Nguồn</th>
+<th>Bộ chọn vị trí</th>
+<th>Ngữ cảnh phải giữ</th>
+</tr>
+<tr>
+<td>Văn bản</td>
+<td>Trang, dòng, khoảng ký tự</td>
+<td>Tọa độ gốc trước khi chuẩn hóa Unicode.</td>
+</tr>
+<tr>
+<td>PDF kỹ thuật</td>
+<td>Trang, vùng trình bày, đa giác, nét vẽ</td>
+<td>Khung cắt, góc xoay, trục, đơn vị giấy và tỉ lệ từng vùng.</td>
+</tr>
+<tr>
+<td>DXF</td>
+<td>Layout, chuỗi Xref, đường dẫn block, handle</td>
+<td>Layer, block lồng, UCS/WCS, đơn vị và phép đổi không gian.</td>
+</tr>
+<tr>
+<td>IFC</td>
+<td>Phiên bản mô hình, GlobalId nếu có, đường dẫn thuộc tính</td>
+<td>Phân biệt loại và cá thể; hệ tọa độ, đơn vị, vị trí lồng nhau và nguồn thuộc tính.</td>
+</tr>
+<tr>
+<td>Ảnh</td>
+<td>Mã băm ảnh, đa giác pixel, gốc trục và kích thước</td>
+<td>Hướng EXIF, vùng cắt, hiệu chuẩn, phần bị che và độ tin cậy của thời điểm chụp.</td>
+</tr>
+<tr>
+<td>Đám mây điểm</td>
+<td>Scan, ô dữ liệu và vùng 3D</td>
+<td>Hệ quy chiếu, phép căn chỉnh, mật độ, sai số và vùng chưa quan sát.</td>
+</tr>
+</table>
+<h2>Mỗi phép đổi tọa độ cũng là một chứng cứ</h2>
+<p>Để đối chiếu BIM với ảnh cần biết phép chiếu camera. Một pixel không tự cho một tọa độ 3D. Nếu đã đổi hệ tọa độ
+hoặc cắt ảnh, phải giữ được đường quay về nguồn và sai số của từng bước.</p>
+<h2>Đọc cả chữ lẫn hình</h2>
+<p>Một trang có thể chứa chữ, nét vector và ảnh quét. Cho phép nhiều plugin đọc cùng trang. Giữ riêng kích thước
+ghi chú, kích thước đo trên hình, thuộc tính mô hình và số đo hiện trường.</p>
+<aside><strong>Không tự hợp nhất.</strong> Khi kích thước ghi trên đường dóng khác với hình học đo được, giữ cả
+hai kết quả và chỉ rõ nguồn trước khi xem xét nguyên nhân.</aside>
+</main>
+<footer>
+<span>Kiến trúc đề xuất　·　Fastpath / D-IR / kfoundation</span><b>04　/　08</b>
+</footer>
+</section>
+<section class="page" id="p5">
+<header><b>FREEHAND　/　EVIDENCE CORE</b>
+<span>RFC 00　 ·　 GIAO THỨC</span>
+</header>
+<main>
+<h1>Plugin chạy ngoài tiến trình</h1>
+<p class="lead">Một giao thức có phiên bản cho phép dùng Python, C++ hoặc .NET mà không bắt lõi phụ thuộc vào môi
+trường của từng plugin.</p>
+<pre>{
+  "id": "bim.ifc", "version": "1.0.0", "protocol": "evidence/1",
+  "capabilities": ["probe", "index", "query", "resolve"],
+  "consumes": ["source/ifc"],
+  "produces": ["ifc.element/1", "ifc.property/1", "ifc.anchor/1"],
+  "access": ["input:read", "scratch:write"], "network": false
+}</pre>
+<table>
+<tr>
+<th>Thao tác đề xuất</th>
+<th>Giới hạn trách nhiệm</th>
+</tr>
+<tr>
+<td>probe</td>
+<td>Đọc lượng byte giới hạn để nhận dạng nguồn.</td>
+</tr>
+<tr>
+<td>index</td>
+<td>Lập chỉ mục thuộc tính và quan hệ trước, hình học sau.</td>
+</tr>
+<tr>
+<td>query</td>
+<td>Lấy lát dữ liệu cần thiết, có phân trang.</td>
+</tr>
+<tr>
+<td>resolve</td>
+<td>Mở lại đúng vùng hoặc vật thể và kiểm tra liên kết.</td>
+</tr>
+<tr>
+<td>derive</td>
+<td>Tạo bản ghi mới từ các đầu vào có định danh.</td>
+</tr>
+</table>
+<h2>Vận hành và cách ly</h2>
+<p>Host chỉ chạy phiên bản đã cấp phép, không chạy mã từ tài liệu. Dùng JSON Lines, mã yêu cầu, giới hạn thời gian
+và dung lượng, hỗ trợ hủy. Blob lớn đi qua tham chiếu chỉ đọc. Worker không giữ token hay truy cập trực tiếp
+Registry. Chỉ công bố kết quả sau khi kiểm xong.</p>
+<h2>Kiểm chứng theo loại đầu ra</h2>
+<p>Với kết quả tất định, tái dựng ở môi trường đã ghim. Với hình học, đối chiếu theo hệ quy chiếu và dung sai. Với
+OCR hoặc AI, lưu đầu vào, đầu ra, phiên bản và vùng nguồn để duyệt. Gửi ra ngoài cần đồng ý riêng cho nguồn và
+đích.</p>
+<aside><strong>Tách tiến trình chưa đủ để cách ly.</strong> Cần áp quyền đọc, vùng ghi tạm, hạn mức và chặn mạng ở
+hệ điều hành. Nếu không có cách ly phù hợp, không chạy plugin chưa tin cậy.</aside>
+</main>
+<footer>
+<span>Kiến trúc đề xuất　·　Fastpath / D-IR / kfoundation</span><b>05　/　08</b>
+</footer>
+</section>
+<section class="page" id="p6">
+<header><b>FREEHAND　/　EVIDENCE CORE</b>
+<span>RFC 00　 ·　 TÌNH HUỐNG</span>
+</header>
+<main>
+<h1>Một cửa, bốn nguồn</h1>
+<p class="lead">Cửa tầng 2, trục B–4 có đạt chiều rộng thông thủy tối thiểu vào thời điểm kiểm tra không?</p>
+<div class="strip">
+<span>R03</span>
+<span>IFC</span>
+<span>Ảnh</span>
+<span>Phiếu đo</span>
+</div>
+<div class="flow">↓　Ghép đúng cá thể, vị trí, đại lượng và thời điểm</div>
+<div class="core">@L2-B4-door-01　 ·　 Tầng 2 / B–4</div>
+<h2>Bản vẽ R03　/　Yêu cầu</h2>
+<p>Giả định R03 đã được duyệt và có hiệu lực. Chiều rộng thông thủy tối thiểu là <b>850 mm</b>. Cần mở được đúng
+chi tiết bản vẽ, ký hiệu và phạm vi áp dụng.</p>
+<h2>Mô hình IFC　/　Thiết kế</h2>
+<p><code>OverallWidth = 900 mm</code> không tự chứng minh chiều rộng thông thủy sau thi công. D-07 có thể là mã
+loại dùng cho nhiều cửa. Đối chiếu tầng, phòng, trục và hướng mở; không chỉ dựa vào tên hoặc GlobalId giữa các lần
+xuất.</p>
+<h2>Ảnh　/　Quan sát</h2>
+<p>Ảnh có thể giúp nhận diện cửa. Không có thước chuẩn hay hiệu chuẩn hình học thì không lấy số pixel làm mm.
+Không nhìn thấy một phần cửa cũng không chứng minh phần đó không tồn tại.</p>
+<h2>Phiếu đo　/　Hiện trường</h2>
+<p>Xác nhận phiếu áp dụng cho đúng cửa, cùng cách đo, tại mốc thời gian đang xét. Giữ cận sai số của phép đo để
+kiểm tra ngưỡng thay vì chỉ dùng giá trị ở giữa.</p>
+<aside><strong>Nếu có thư xin giảm xuống 820 mm?</strong> Đề nghị chưa thay thế R03. Phải kiểm thẩm quyền, điều
+kiện, thời điểm và phạm vi. Mô hình K trang sau chỉ xét R03, không tự quyết hiệu lực thư.</aside>
+</main>
+<footer>
+<span>Kiến trúc đề xuất　·　Fastpath / D-IR / kfoundation</span><b>06　/　08</b>
+</footer>
+</section>
+<section class="page" id="p7">
+<header><b>FREEHAND　/　EVIDENCE CORE</b>
+<span>RFC 00　 ·　 KIỂM THỬ KF</span>
+</header>
+<main>
+<h1>Kết quả năm kịch bản</h1>
+<p class="lead">Câu hỏi duy nhất: chiều rộng thông thủy của đúng cửa này có đạt 850 mm không? Không kết luận
+nghiệm thu toàn bộ công trình.</p>
+<table>
+<tr>
+<th>Trường hợp</th>
+<th>Bằng chứng trong mô hình</th>
+<th>Kết quả kf</th>
+</tr>
+<tr>
+<td>Chưa đo</td>
+<td>Biết yêu cầu, không có phiếu đo.</td>
+<td>Chưa xác định</td>
+</tr>
+<tr>
+<td>Chưa rõ cửa</td>
+<td>842 ± 3 mm, thiếu liên kết cùng cửa.</td>
+<td>Chưa xác định</td>
+</tr>
+<tr>
+<td>Đúng cửa</td>
+<td>842 ± 3 mm. Cận trên 845 &lt; 850.</td>
+<td><strong class="no">Không đạt</strong></td>
+</tr>
+<tr>
+<td>Đúng cửa</td>
+<td>848 ± 3 mm. Khoảng [845, 851] cắt ngưỡng.</td>
+<td>Chưa xác định</td>
+</tr>
+<tr>
+<td>Đúng cửa</td>
+<td>855 ± 3 mm. Cận dưới 852 ≥ 850.</td>
+<td><strong>Đạt</strong></td>
+</tr>
+</table>
+<div class="plot">
+<small>CHIỀU RỘNG THÔNG THỦY　/　MM</small>
+<div class="chart">
+<div class="line"><i>850</i>
+</div>
+<div class="bar" style="left:8%;top:14%;background:#ab472d">839 – 845</div>
+<div class="bar" style="left:32%;top:43%;background:#886417">845 – 851</div>
+<div class="bar" style="left:60%;top:72%;background:#166858">852 – 858</div>
+</div>
+</div>
+<h2>Cách đọc kết quả</h2>
+<p>Chỉ so sánh nếu đúng đối tượng, đúng phiên bản áp dụng, cùng đại lượng, phiếu đã kiểm và khoảng đo hợp lệ. Nếu
+toàn khoảng dưới ngưỡng, K chứng minh <code>false</code>. Nếu toàn khoảng đạt, K chứng minh <code>true</code>.
+Trong các trường hợp còn lại, không suy từ thiếu chứng cứ thành không đạt.</p>
+<h2>Tái lập bằng kfoundation</h2>
+<p>Mở mô hình <code>doorway.k</code> đi kèm. Sau khi kiểm tra mô hình giả lập, chạy tình huống
+<code>Overlap</code> trong bộ nhớ:</p>
+<pre>kf check doorway.k
+kf --trust ask doorway.k -s Overlap -q d.meetsMinimum</pre>
+<aside><strong>Giới hạn.</strong> ±3 mm là cận sai số bảo đảm trong bài thử, không phải độ lệch chuẩn. Hình và dữ
+kiện được dựng để kiểm logic, không phải số liệu đọc từ công trình thật.</aside>
+</main>
+<footer>
+<span>Kiến trúc đề xuất　·　Fastpath / D-IR / kfoundation</span><b>07　/　08</b>
+</footer>
+</section>
+<section class="page" id="p8">
+<header><b>FREEHAND　/　EVIDENCE CORE</b>
+<span>RFC 00　 ·　 TRIỂN KHAI</span>
+</header>
+<main>
+<h1>Lộ trình và tiêu chí dừng</h1>
+<p class="lead">Chỉ mở rộng sau khi chứng minh rằng một plugin mới không buộc lõi phải học thêm khái niệm chuyên
+ngành.</p>
+<table>
+<tr>
+<th>Mốc</th>
+<th>Sản phẩm và tiêu chí đạt</th>
+</tr>
+<tr>
+<td><b>P0</b>　Lõi</td>
+<td>Chạy được worker ngoài tiến trình. Thử lỗi, treo, hủy, sai phiên bản, sai quyền và nguồn bị thay. Không làm
+mất kết quả tốt gần nhất.</td>
+</tr>
+<tr>
+<td><b>P1</b>　Tương thích</td>
+<td>Bọc reader PDF, văn bản và D-IR hiện tại bằng adapter. Giữ CLI, fingerprint và kết quả cũ. Dùng bảng song song
+cho chứng cứ mới, không tạo số trang giả.</td>
+</tr>
+<tr>
+<td><b>P2</b>　Hai plugin</td>
+<td>Đọc IFC thật và khoanh vùng ảnh thủ công. Thử tên trùng, GUID thay đổi, đơn vị m/mm, placement lồng, tệp lớn
+hơn 64 MB. Cài và gỡ mà không sửa lõi.</td>
+</tr>
+<tr>
+<td><b>P3</b>　Bản vẽ</td>
+<td>Thử nhiều tỉ lệ trên một tờ, PDF quét, PDF vector, DXF và kích thước ghi đè. Mở lại đúng chi tiết có liên quan.</td>
+</tr>
+<tr>
+<td><b>P4</b>　Xuyên nguồn</td>
+<td>Nối bản vẽ, IFC, ảnh, phiếu đo và thư thay đổi. Từ kết luận mở được từng tiền đề. Thay một liên kết và kiểm
+tác động tới kết luận.</td>
+</tr>
+<tr>
+<td><b>P5</b>　Mở rộng</td>
+<td>Thêm OCR, thị giác, đám mây điểm, BCF, so phiên bản và connector có giấy phép phù hợp. Thử thêm một miền khác
+như âm thanh mà không đổi core.</td>
+</tr>
+</table>
+<h2>Theo dõi trước khi mở rộng</h2>
+<p>Đo RAM đỉnh, thời gian lập chỉ mục lần đầu, độ trễ khi dùng lại, tỷ lệ mở đúng điểm neo, số liên kết nhầm cá
+thể và số kết luận vượt chứng cứ. Không đánh đồng tốc độ tìm kiếm với độ đúng của diễn giải.</p>
+<aside><strong>Bước đầu nên chốt.</strong> Giao thức E-IR và adapter cho dữ liệu cũ. IFC và vùng ảnh là hai phép
+thử tính mở; không đưa phụ thuộc chuyên ngành vào lõi chỉ để chạy demo.</aside>
+</main>
+<footer>
+<span>Kiến trúc đề xuất　·　Fastpath / D-IR / kfoundation</span><b>08　/　08</b>
+</footer>
+</section>
+</body></html>
